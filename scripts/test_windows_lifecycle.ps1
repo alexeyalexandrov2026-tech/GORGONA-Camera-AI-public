@@ -33,8 +33,10 @@ function Invoke-Setup([string]$File, [string]$Phase, [switch]$ExpectRollback) {
     if (!$proc.WaitForExit(540000)) { throw "$Phase timeout" }
     Write-Host "$Phase exit $($proc.ExitCode)"
     if ($ExpectRollback) {
-        if ($proc.ExitCode -ne 4 -or !(Select-String -LiteralPath $log -SimpleMatch 'gorgona.demo.yaml' -Quiet) -or
+        if ($proc.ExitCode -ne 5 -or !(Select-String -LiteralPath $log -SimpleMatch 'gorgona.demo.yaml' -Quiet) -or
             !(Select-String -LiteralPath $log -SimpleMatch 'Rolling back' -Quiet)) {
+            Select-String -LiteralPath $log -Pattern 'Rolling back|gorgona.demo.yaml|GORGONA lifecycle|Error code|preserv' |
+                Select-Object -Last 8 | ForEach-Object { Write-Host $_.Line }
             throw 'Expected an installation failure during file replacement and an Inno rollback'
         }
     } elseif ($proc.ExitCode -ne 0) {
@@ -46,6 +48,11 @@ function Invoke-Setup([string]$File, [string]$Phase, [switch]$ExpectRollback) {
 function Assert-Payload([string]$Version) {
     if ((Get-ItemPropertyValue -LiteralPath $reg -Name DisplayVersion) -ne $Version) { throw 'Registry version' }
     $inventory = Get-Content "$root\source\manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+    $commits = @{
+        '1.1.0' = '920db269640d1a8593a05af5c88aa965f0cd3d4c'
+        '1.2.0' = 'f32dc33ae8b591129e30bb946b91527cc9d9a69c'
+    }
+    if ($inventory.commit -ne $commits[$Version] -or $inventory.version -ne $Version) { throw 'Source revision changed' }
     $count = 0
     foreach ($entry in $inventory.files.GetEnumerator()) {
         if ($entry.Key -in 'config/gorgona.yaml','config/.env') { continue }
@@ -84,28 +91,31 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
             $state = Invoke-RestMethod "$url/api/status" -WebSession $web -TimeoutSec 5 -NoProxy
             if ($state.version -ne $Version -or $state.cameras.Count -ne 0) { continue }
             if ($Version -eq '1.2.0' -and
-                (Invoke-WebRequest "$url/" -WebSession $web -TimeoutSec 5 -NoProxy).Content -notmatch 'id="camera-test"') {
+                (Invoke-WebRequest "$url/" -WebSession $web -TimeoutSec 5 -NoProxy).Content -notmatch 'id="camera-pick"') {
                 throw 'Missing camera wizard'
             }
             Write-Host "PASS $Version live worker, heartbeat, dashboard API and empty camera list"
             return $worker.Id
         } catch { $reason = $_.Exception.GetType().Name }
     } while ([datetime]::UtcNow -lt $deadline)
-    throw "Gateway $Version unavailable ($reason)"
+    $pulseExists = Test-Path "$root\data\heartbeat.json"
+    $listen = [bool](Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue)
+    throw "Gateway $Version unavailable ($reason), pulse=$pulseExists, listener=$listen"
 }
 
 $base = "$env:RUNNER_TEMP\1.1.0.exe"
 $next = "$env:RUNNER_TEMP\1.2.0.exe"
 Invoke-Setup $base 'install'
 Assert-Payload '1.1.0'
+$null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
+$first = Wait-Gateway '1.1.0' 0
+
 $markers = @{}
 $null = New-Item -ItemType Directory -Force -Path "$root\data\clips"
 foreach ($name in 'config\gorgona.yaml','config\.env','data\clips\preserve.test') {
     [IO.File]::AppendAllText("$root\$name", [Environment]::NewLine + '# ' + [guid]::NewGuid() + [Environment]::NewLine)
     $markers[$name] = (Get-FileHash -LiteralPath "$root\$name").Hash
 }
-$null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
-$first = Wait-Gateway '1.1.0' 0
 
 # Force a late write failure after setup has swapped the managed directories.
 $demo = "$root\config\gorgona.demo.yaml"
