@@ -1,5 +1,5 @@
 # Only on an ephemeral GitHub-hosted Windows image. Never run on a customer PC.
-param([switch]$Customer)
+param([switch]$Customer, [switch]$Upgrade)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:VM_HOST -ne 'github-hosted' -or
@@ -24,14 +24,29 @@ if ($Customer) {
     $root = "$env:LOCALAPPDATA\Programs\GORGONA"
     $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C4F2E19-9B3D-4A61-9C2E-1A2B3C4D5E6F}_is1'
     $hashes = @{ $release.version = $release.sha256 }
-    $verify = @{
-        Setup = "$env:RUNNER_TEMP\$($release.version).exe"
-        SignerThumbprint = $release.thumbprint
-        SelfSignedSha256 = $release.pin
-        Sha256 = $release.sha256
+    $receipts = @{ $release.version = $release }
+    if ($Upgrade) {
+        $previous = $release.previous
+        if ($previous.pin -ne $release.pin -or $previous.thumbprint -ne $release.thumbprint) {
+            throw 'Unexpected publisher change'
+        }
+        $hashes[$previous.version] = $previous.sha256
+        $receipts[$previous.version] = $previous
     }
     Assert-NoRoot
-    $null = & "$PSScriptRoot/verify_windows_release.ps1" @verify
+    function Get-Verification([string]$Version) {
+        $entry = $receipts[$Version]
+        return @{
+            Setup = "$env:RUNNER_TEMP\$Version.exe"
+            SignerThumbprint = $entry.thumbprint
+            SelfSignedSha256 = $entry.pin
+            Sha256 = $entry.sha256
+        }
+    }
+    foreach ($v in $hashes.Keys) {
+        $verify = Get-Verification $v
+        $null = & "$PSScriptRoot/verify_windows_release.ps1" @verify
+    }
     Write-Host 'PASS pinned customer setup signature without root installation'
 }
 function Test-Startup {
@@ -84,9 +99,11 @@ function Assert-Payload([string]$Version) {
         '1.2.2' = '8DBB024CD5D08CF7425E7F209B13FFED4A4033922FD30E5C6F2C4A3B095D766F'
     }
     if ($Customer) {
-        $manifestHashes[$Version] = $release.manifest
+        $entry = $receipts[$Version]
+        $verify = Get-Verification $Version
+        $manifestHashes[$Version] = $entry.manifest
         Assert-NoRoot
-        $proof = & "$PSScriptRoot/verify_windows_release.ps1" @verify -InstalledRoot $root -ManifestSha256 $release.manifest
+        $proof = & "$PSScriptRoot/verify_windows_release.ps1" @verify -InstalledRoot $root -ManifestSha256 $entry.manifest
         Write-Host "PASS $($proof.Mode) $($proof.Verified -join ', ')"
     }
     if ((Get-FileHash -LiteralPath "$root\source\manifest.json").Hash -ne $manifestHashes[$Version]) {
@@ -97,7 +114,7 @@ function Assert-Payload([string]$Version) {
         '1.1.0' = '920db269640d1a8593a05af5c88aa965f0cd3d4c'
         '1.2.2' = '912c82a0bff5a1f23f5a30f1929912501462a731'
     }
-    if ($Customer) { $commits[$Version] = $release.commit }
+    if ($Customer) { $commits[$Version] = $receipts[$Version].commit }
     if ($inventory.commit -ne $commits[$Version] -or $inventory.version -ne $Version) { throw 'Source revision changed' }
     $count = 0
     foreach ($entry in $inventory.files.GetEnumerator()) {
@@ -133,7 +150,7 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
             $worker = Get-Process -Id $pulse.pid
             if ($worker.Id -eq $Previous -or $worker.Path -ne "$root\runtime\pythonw.exe" -or
                 [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $pulse.time -gt 15) { continue }
-            $null = Invoke-RestMethod "$url/api/session" -SessionVariable web -TimeoutSec 5 -NoProxy
+            $login = Invoke-RestMethod "$url/api/session" -SessionVariable web -TimeoutSec 5 -NoProxy
             $state = Invoke-RestMethod "$url/api/status" -WebSession $web -TimeoutSec 5 -NoProxy
             if ($state.version -ne $Version -or $state.cameras.Count -ne 0) { continue }
             if (($Customer -or $Version -eq '1.2.2') -and
@@ -141,6 +158,19 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
                 throw 'Missing camera wizard'
             }
             if ($Customer) {
+                if ($Version -eq $release.version) {
+                    $headers = @{ 'X-Gorgona-Token' = $login.csrf }
+                    $argsPair = @{ Method = 'POST'; WebSession = $web; NoProxy = $true; Headers = $headers
+                        ContentType = 'application/json'; TimeoutSec = 20 }
+                    $pair = Invoke-RestMethod "$url/api/phone-pair/start" @argsPair
+                    if (!$pair.qr -or $pair.seconds -ne 300 -or !$pair.url.StartsWith('https://')) {
+                        throw 'Pairing QR or expiry missing'
+                    }
+                    $body = @{ticket = $pair.ticket} | ConvertTo-Json
+                    $cancelled = Invoke-RestMethod "$url/api/phone-pair/cancel" @argsPair -Body $body
+                    if (!$cancelled.cancelled) { throw 'Could not cancel pairing' }
+                    Write-Host 'PASS packaged QR creation and cancellation'
+                }
                 $archive = "$env:RUNNER_TEMP\source-check.zip"
                 Invoke-WebRequest "$url/api/source" -WebSession $web -TimeoutSec 15 -NoProxy -OutFile $archive
                 $manifest = Get-Content "$root\source\manifest.json" -Raw | ConvertFrom-Json -AsHashtable
@@ -156,7 +186,7 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
     throw "Gateway $Version unavailable ($reason), pulse=$pulseExists, listener=$listen"
 }
 
-$from = if ($Customer) { $release.version } else { '1.1.0' }
+$from = if ($Customer -and $Upgrade) { $previous.version } elseif ($Customer) { $release.version } else { '1.1.0' }
 $to = if ($Customer) { $release.version } else { '1.2.2' }
 $base = "$env:RUNNER_TEMP\$from.exe"
 $next = "$env:RUNNER_TEMP\$to.exe"
@@ -191,7 +221,8 @@ Invoke-Setup $next 'upgrade'
 Assert-Payload $to
 Assert-Data
 $updated = Wait-Gateway $to $recovered
-if ($Customer) { Write-Host 'PASS in-place repair and camera wizard' }
+if ($Customer -and $Upgrade) { Write-Host "PASS customer upgrade $from to $to and camera wizard" }
+elseif ($Customer) { Write-Host 'PASS in-place repair and camera wizard' }
 else { Write-Host 'PASS in-place upgrade and camera wizard' }
 Invoke-Setup "$root\unins000.exe" 'uninstall'
 Assert-Data

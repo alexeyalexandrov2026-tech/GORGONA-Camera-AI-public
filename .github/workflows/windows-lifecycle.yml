@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       customer:
-        description: Validate pinned customer installer and repair
+        description: Validate signed clean install, repair and upgrade from previous release
         type: boolean
         default: false
 
@@ -20,6 +20,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CUSTOMER: ${{ inputs.customer }}
+      UPGRADE: ${{ inputs.customer && matrix.os == 'windows-2025' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -32,7 +33,13 @@ jobs:
         run: |
           $links = $env:VM_LINKS | ConvertFrom-Json -AsHashtable
           $versions = if ($env:CUSTOMER -eq 'true') {
-            (Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json).version
+            $receipt = Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json
+            if ($env:UPGRADE -eq 'true') {
+              $prior = $receipt.previous.version
+              $old = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$prior/GORGONA-Setup-$prior.exe"
+              Invoke-WebRequest -Uri $old -OutFile "$env:RUNNER_TEMP/$prior.exe"
+            }
+            $receipt.version
           } else { '1.1.0','1.2.2' }
           foreach ($version in $versions) {
             try {
@@ -45,4 +52,4 @@ jobs:
         shell: pwsh
         env:
           VM_HOST: ${{ runner.environment }}
-        run: ./scripts/test_windows_lifecycle.ps1 -Customer:($env:CUSTOMER -eq 'true')
+        run: ./scripts/test_windows_lifecycle.ps1 -Customer:($env:CUSTOMER -eq 'true') -Upgrade:($env:UPGRADE -eq 'true')
