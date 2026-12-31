@@ -154,19 +154,27 @@ async function verify() {
 
   // Provide only a local subscription fixture. Never send notifications or request permission.
   const push = await evaluate(`(async () => {
-    const existing = {toJSON:()=>({})};
-    const worker = {getRegistrations:async()=>[],
-      register:async()=>({pushManager:{getSubscription:async()=>existing}})};
+    const key = await currentPushKey();
+    const existing = {options:{applicationServerKey:key.buffer},toJSON:()=>({})};
+    const registration = {pushManager:{getSubscription:async()=>existing}};
+    const worker = {getRegistrations:async()=>[], ready:Promise.resolve(registration),
+      register:async()=>registration};
     Object.defineProperty(navigator,'serviceWorker',{value:worker,configurable:true});
     if (!('PushManager' in window)) window.PushManager = class {};
     try {
       await initPush();
-      return [document.getElementById('push-status').textContent,
+      const state = () => [document.getElementById('push-status').textContent,
         document.getElementById('push-enable').disabled];
+      const rejected = state();
+      key[1] ^= 1;
+      await initPush();
+      return [...rejected, ...state()];
     } finally { delete navigator.serviceWorker; }
   })()`);
   assert.match(push[0], /Registration failed/);
   assert.equal(push[1], false);
+  assert.match(push[2], /gateway key changed/);
+  assert.equal(push[3], false);
   console.log('PASS API02 local registration refusal surfaces in the renderer and allows retry');
 }
 
