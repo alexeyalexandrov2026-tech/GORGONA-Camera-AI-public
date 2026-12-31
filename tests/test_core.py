@@ -731,10 +731,12 @@ def test_stopwatch_elapsed_is_non_negative_and_advances() -> None:
     assert sw.elapsed() >= first
 
 
-def test_stopwatch_elapsed_ms_scales_with_elapsed() -> None:
-    sw = Stopwatch()
-    assert sw.elapsed_ms() >= sw.elapsed() * 1000.0 * 0.5
-    assert sw.elapsed_ms() < 60_000.0
+def test_stopwatch_elapsed_ms_scales_with_elapsed(monkeypatch) -> None:
+    # Compare both units at the very same instant, independent of CPU scheduling.
+    sw = Stopwatch(_start=10.0)
+    monkeypatch.setattr("gorgona.core.clock.monotonic", lambda: 11.25)
+    assert sw.elapsed() == 1.25
+    assert sw.elapsed_ms() == sw.elapsed() * 1000.0 == 1250.0
 
 
 def test_stopwatch_reset_shrinks_elapsed() -> None:

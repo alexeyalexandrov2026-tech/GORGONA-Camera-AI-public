@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from gorgona.core.types import Frame
 from gorgona.pipeline.engine import CameraPipeline
 
 
@@ -25,12 +26,14 @@ def make_pipe() -> CameraPipeline:
     pipe._overlay_at = 0.0
     pipe._latest_jpeg = None
     pipe._latest_jpeg_seq = 0
+    pipe._jpeg_at = 0.0
     pipe._app = SimpleNamespace(dashboard=SimpleNamespace(mjpeg_fps=10, mjpeg_quality=70))
     return pipe
 
 
-def frame(seq: int) -> SimpleNamespace:
-    return SimpleNamespace(seq=seq, jpeg=b"jpeg%d" % seq, image=np.zeros((2, 2, 3), "uint8"))
+def frame(seq: int) -> Frame:
+    return Frame("bench", seq, np.zeros((2, 2, 3), "uint8"), time.monotonic(),
+                 int(time.time()*1000), jpeg=b"jpeg%d" % seq)
 
 
 def run(pipe: CameraPipeline):
@@ -55,6 +58,7 @@ def test_a_new_frame_is_shown_within_a_fraction_of_a_second() -> None:
         pipe._latest = frame(1)
         delay = wait_for(lambda: pipe._latest_jpeg_seq == 1)
         assert delay < 0.15, delay
+        assert pipe.fresh_jpeg(5) == b"jpeg1"
         assert pipe._latest_jpeg == b"jpeg1", "the decoder's JPEG is passed through unchanged"
     finally:
         pipe._stop.set()
