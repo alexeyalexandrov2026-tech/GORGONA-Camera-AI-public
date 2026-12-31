@@ -266,6 +266,10 @@ def create_app(state: ApiState) -> FastAPI:
             state.webpush = WebPushNotifier(data_dir)
         return state.webpush
 
+    from .phone_pair import build_router as phone_pair_router
+
+    app.include_router(phone_pair_router(auth, _get_webpush))
+
     @app.get("/api/push/vapid-key")
     def push_vapid_key(request: Request) -> JSONResponse:
         auth.require(request)

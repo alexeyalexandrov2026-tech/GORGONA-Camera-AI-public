@@ -85,7 +85,12 @@ def test_the_phone_tab_uses_named_access_links_without_qr_images() -> None:
     assert 'id="access-link-form"' in before_more
     assert 'id="access-link-name"' in before_more and 'id="access-link-copy"' in before_more
     assert 'id="access-link-url"' in before_more and 'readonly' in before_more
-    assert "<img" not in phone and "QR code" not in INDEX
+    links = before_more[before_more.index('class="panel cam-settings access-link-panel"'):]
+    assert "<img" not in links and "QR code" not in links
+    assert 'id="pair-qr"' in before_more and 'id="pair-confirm"' in before_more
+    pair = (STATIC / "phone-pair.js").read_text(encoding="utf-8")
+    assert "/api/phone-pair/" in pair and "/api/network/links" not in pair
+    assert all(f'id="pair-{key}"' in INDEX for key in re.findall(r'el\("([a-z-]+)"\)', pair))
 
 
 def test_access_links_never_share_the_master_token() -> None:

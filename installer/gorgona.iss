@@ -3,7 +3,7 @@
 
 #define MyAppName "Gorgona One Cherubim"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.3"
+  #define MyAppVersion "1.2.4"
 #endif
 #define MyAppPublisher "Gorgona One Cherubim"
 #define MyAppExe "runtime\pythonw.exe"

@@ -1,0 +1,26 @@
+name = "gorgona-push"
+main = "worker.js"
+compatibility_date = "2026-08-01"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/v1/*"]
+
+[[durable_objects.bindings]]
+name = "PACKETS"
+class_name = "Packet"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Packet"]
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "713124"
+simple = { limit = 90, period = 60 }
+
+[observability]
+enabled = false

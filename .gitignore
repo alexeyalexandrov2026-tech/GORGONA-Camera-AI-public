@@ -33,6 +33,7 @@ models/*.engine
 *.png
 !src/gorgona/api/static/**/*.png
 !docs/**/*.png
+!cloud/push/public/icon-*.png
 
 # ---- Cloud feed (cloud/): local tooling, generated page bundle, local secrets ----
 cloud/node_modules/

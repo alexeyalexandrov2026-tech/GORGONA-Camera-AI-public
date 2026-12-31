@@ -4,7 +4,7 @@
   "type": "module",
   "description": "GORGONA cloud feed: the Cloudflare Worker and the Supabase schema",
   "scripts": {
-    "test": "node --test \"supabase/tests/*.test.mjs\" \"worker/test/*.test.mjs\" \"relay/test/*.test.mjs\"",
+    "test": "node --test \"supabase/tests/*.test.mjs\" \"worker/test/*.test.mjs\" \"relay/test/*.test.mjs\" \"push/test/*.test.mjs\"",
     "dev": "cd worker && wrangler dev",
     "deploy": "cd worker && wrangler deploy",
     "deploy:relay": "cd relay && wrangler deploy"

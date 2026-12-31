@@ -93,6 +93,14 @@ class _PushSession(requests.Session):
 _SUBSCRIPTIONS_LOCK = threading.RLock()
 
 
+def _recipient(sub: dict[str, Any]) -> str:
+    """A new QR approval never inherits pending alerts from an earlier grant."""
+    value = sub["endpoint"]
+    if sub.get("phone_id"):
+        value = f"phone:{sub['phone_id']}:{value}"
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
 class WebPushNotifier(Notifier):
     name = "webpush"
 
@@ -231,6 +239,28 @@ class WebPushNotifier(Notifier):
             self._save_subs()
             return True
 
+    def paired_phones(self) -> list[dict[str, Any]]:
+        with _SUBSCRIPTIONS_LOCK:
+            self._reload_subs(strict=True)
+            return [{"id": sub["phone_id"], "created": sub.get("paired_at", 0)}
+                    for sub in self.subscriptions if sub.get("phone_id")]
+
+    def phone_target(self, phone_id: str) -> str | None:
+        with _SUBSCRIPTIONS_LOCK:
+            self._reload_subs(strict=True)
+            return next((_recipient(s)
+                         for s in self.subscriptions if s.get("phone_id") == phone_id), None)
+
+    def remove_phone(self, phone_id: str) -> bool:
+        with _SUBSCRIPTIONS_LOCK:
+            self._reload_subs(strict=True)
+            kept = [s for s in self.subscriptions if s.get("phone_id") != phone_id]
+            if len(kept) == len(self.subscriptions):
+                return False
+            self.subscriptions = kept
+            self._save_subs()
+            return True
+
     def remove_subscription(self, endpoint: str) -> None:
         with _SUBSCRIPTIONS_LOCK:
             self._reload_subs(strict=True)
@@ -269,7 +299,7 @@ class WebPushNotifier(Notifier):
         if not self._enabled:
             return []
         self._reload_subs()
-        return [hashlib.sha256(s['endpoint'].encode()).hexdigest()
+        return [_recipient(s)
                 for s in self.subscriptions if isinstance(s, dict)
                 and valid_push_endpoint(s.get('endpoint'))]
 
@@ -280,7 +310,7 @@ class WebPushNotifier(Notifier):
         self._reload_subs()
         sub = next((s for s in self.subscriptions if isinstance(s, dict)
                     and valid_push_endpoint(s.get('endpoint'))
-                    and hashlib.sha256(s['endpoint'].encode()).hexdigest() == target), None)
+                    and _recipient(s) == target), None)
         if sub is None:
             return False
         from py_vapid import Vapid

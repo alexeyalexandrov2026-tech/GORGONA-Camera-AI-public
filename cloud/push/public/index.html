@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102c2e">
+<title>GORGONA · Уведомления</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/phone.css">
+<script defer src="/phone.js"></script>
+</head>
+<body>
+<main>
+<header><img src="/icon-192.png" width="40" height="40" alt="">GORGONA</header>
+<h1>Уведомления на телефон</h1>
+<p>Разрешайте подключение только к своему компьютеру. Камеры и управление останутся на нём.</p>
+<section id="ios" hidden>
+<h2>Сначала добавьте приложение</h2>
+<p>В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить». Откройте GORGONA с новой иконки. Если потребуется, скопируйте ссылку из Safari и вставьте её в приложение.</p>
+</section>
+<section id="paste" hidden><label for="link">Одноразовая ссылка с компьютера</label>
+<input type="password" id="link" autocomplete="off" spellcheck="false" inputmode="url">
+<button id="load">Продолжить</button></section>
+<p id="status" role="status">Проверяем готовность телефона…</p>
+<button id="allow" hidden>Включить уведомления</button>
+<output id="code" aria-live="polite"></output>
+<button id="stop" hidden>Отключить на этом телефоне</button>
+<footer>GORGONA Camera Monitor · Web Push</footer>
+</main>
+</body></html>

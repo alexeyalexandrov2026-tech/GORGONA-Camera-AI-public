@@ -93,6 +93,31 @@
 
   <section id="tab-cameras" class="hidden"><div class="toolbar"><h2>Cameras</h2><button class="primary" data-add-camera>Add camera</button></div><div id="camera-message" class="notice" role="status"></div><div class="grid" id="camera-list"></div><div class="grid" id="cam-info"></div></section>
   <section id="tab-phone" class="hidden">
+    <div id="pair-panel" class="panel cam-settings hidden">
+      <h2>Phone notifications</h2>
+      <p>Connect your phone over HTTPS. No router setup or administrator rights needed. This grants notifications only. Video and controls stay private.</p>
+      <p class="field-help">Test messages work independently. Enable notifications and select event types under Alerts for ongoing monitoring.</p>
+      <button id="pair-start" type="button" class="primary">Connect phone</button>
+      <div id="pair-stage" hidden>
+        <div id="pair-scan">
+          <img id="pair-qr" alt="One-time QR code for notifications only"/>
+          <p>Scan with your phone camera and allow notifications. On iPhone, open in Safari, choose Share → Add to Home Screen, then open the new icon.</p>
+          <label for="pair-url">Or copy this private, one-time link to your phone</label>
+          <input id="pair-url" class="token-field" readonly autocomplete="off"/>
+        </div>
+        <div id="pair-check" hidden>
+          <p>Confirm only if your phone shows this exact code.</p>
+          <strong id="pair-code"></strong>
+        </div>
+        <div class="toolbar">
+          <button id="pair-confirm" type="button" class="primary" hidden>Confirm</button>
+          <button id="pair-cancel" type="button">Cancel</button>
+          <span id="pair-time" class="muted"></span>
+        </div>
+      </div>
+      <p id="pair-status" role="status"></p>
+      <div id="pair-devices"></div>
+    </div>
     <div class="panel cam-settings access-link-panel">
       <h2>Access links</h2>
       <p>Create one personal link per person and connection. Links have no expiry; only an administrator can revoke them. Recipients have view-only access.</p>
@@ -121,7 +146,7 @@
       <h3>Over the Internet</h3><p id="remote-status" role="status">Checking status…</p>
       <div id="lan-section"><h3>Local network</h3><p id="lan-details"></p><div class="toolbar"><button id="lan-enable">Enable local access</button><button id="lan-disable">Disable</button></div></div>
     </details>
-    <div id="push-panel" class="panel cam-settings"><h2>Push notifications</h2><p>Get instant notifications when events are detected, even with the screen locked.</p><p id="push-status" class="muted">Checking support…</p><div class="toolbar"><button id="push-enable" class="primary" disabled>Enable notifications</button><button id="push-disable" disabled>Disable notifications</button></div><div id="push-message" class="notice" role="status"></div></div>
+    <div id="push-panel" class="panel cam-settings"><h2>Push notifications on this device</h2><p>For this browser only. To pair another phone, use Connect phone on the monitoring PC.</p><p id="push-status" class="muted">Checking support…</p><div class="toolbar"><button id="push-enable" class="primary" disabled>Enable notifications</button><button id="push-disable" disabled>Disable notifications</button></div><div id="push-message" class="notice" role="status"></div></div>
   </section>
 
   <section id="tab-system" class="hidden">
@@ -282,6 +307,7 @@
 </form></dialog>
 <dialog id="zone-dialog" aria-labelledby="zone-title"><h2 id="zone-title">Zones</h2><label>Saved zone <select id="zone-select"></select></label><div class="zone-wrap"><img id="zone-image" alt="Camera frame for drawing a zone"/><canvas id="zone-canvas" width="960" height="540" aria-label="Click to add a zone vertex"></canvas></div><p class="field-help">Click the image to mark the vertices, or add coordinates from the keyboard.</p><label>Name <input id="zone-name"/></label><label>Zone type <select id="zone-kind"><option value="ignore">Do not watch — ignore motion and objects inside</option><option value="include">Watch — monitor here, with its own settings</option></select></label><div id="zone-watch" class="toolbar zone-watch"><label class="check"><input type="checkbox" id="zone-person"/> People</label><label class="check"><input type="checkbox" id="zone-vehicle"/> Vehicles</label><label class="check"><input type="checkbox" id="zone-animal"/> Animals</label><label>Sensitivity <select id="zone-sensitivity"><option value="low">Low — fewer false alarms</option><option value="medium">Normal</option><option value="high">High — miss nothing</option></select></label><label>This place is <select id="zone-role"><option value="">the same as the whole camera</option><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label></div><label>This camera's whole view is <select id="camera-role"><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label><p class="field-help">The place sets the threat level: a person in the street is no threat, in the backyard at night a serious one.</p><p class="field-help" id="zone-kind-help"></p><div class="toolbar"><label>X, % <input class="u-15" id="zone-x" type="number" min="0" max="100" value="10"/></label><label>Y, % <input class="u-15" id="zone-y" type="number" min="0" max="100" value="10"/></label><button id="zone-add-point">Add point</button><button id="zone-undo">Undo point</button><button id="zone-clear">Clear outline</button></div><p id="zone-points"></p><div id="zone-message" class="notice" role="status"></div><div class="dialog-actions"><button class="danger" id="zone-delete">Delete zone</button><button data-close-dialog="zone-dialog">Cancel</button><button class="primary" id="zone-save">Save zone</button></div></dialog>
 <script src="/static/manage.js"></script>
+<script src="/static/phone-pair.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
