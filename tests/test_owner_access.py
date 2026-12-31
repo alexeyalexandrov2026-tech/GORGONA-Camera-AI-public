@@ -183,7 +183,20 @@ def test_no_phone_subscribed_is_a_warning_not_ok(tmp_path: Path) -> None:
     push.report_health()
     line = next(c for c in HEALTH.snapshot()["components"] if c["name"] == "alert:webpush")
     assert line["status"] == "degraded" and "no phone" in line["detail"]
-    push.add_subscription({"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {}})
+    import base64
+    import secrets
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    phone = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    assert push.add_subscription({
+        "endpoint": "https://fcm.googleapis.com/fcm/send/abc",
+        "keys": {"p256dh": base64.urlsafe_b64encode(phone).decode().rstrip("="),
+                 "auth": secrets.token_urlsafe(16)},
+    })
     push.report_health()
     line = next(c for c in HEALTH.snapshot()["components"] if c["name"] == "alert:webpush")
     assert line["status"] == "ok" and line["detail"] == "1 phone(s) subscribed"
