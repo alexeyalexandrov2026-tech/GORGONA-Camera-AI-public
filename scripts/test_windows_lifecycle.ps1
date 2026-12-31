@@ -1,4 +1,5 @@
 # Only on an ephemeral GitHub-hosted Windows image. Never run on a customer PC.
+param([switch]$Customer)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:VM_HOST -ne 'github-hosted' -or
@@ -12,6 +13,26 @@ $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $hashes = [ordered]@{
     '1.1.0' = 'b77091f5ef6c8929684b8b88f07b9e73447ca7ed0dfd6d33d7b823f7ccebb7ff'
     '1.2.2' = 'ab668e9de72b38d0d844ae30bfb977a9eba5701c4318d0fff4adb4de8634cfd8'
+}
+function Assert-NoRoot {
+    foreach ($store in 'CurrentUser','LocalMachine') {
+        if (Test-Path -LiteralPath "Cert:\$store\Root\$($release.thumbprint)") { throw 'Unexpected publisher trust' }
+    }
+}
+if ($Customer) {
+    $release = Get-Content "$PSScriptRoot/customer_release.json" -Raw | ConvertFrom-Json
+    $root = "$env:LOCALAPPDATA\Programs\GORGONA"
+    $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C4F2E19-9B3D-4A61-9C2E-1A2B3C4D5E6F}_is1'
+    $hashes = @{ $release.version = $release.sha256 }
+    $verify = @{
+        Setup = "$env:RUNNER_TEMP\$($release.version).exe"
+        SignerThumbprint = $release.thumbprint
+        SelfSignedSha256 = $release.pin
+        Sha256 = $release.sha256
+    }
+    Assert-NoRoot
+    $null = & "$PSScriptRoot/verify_windows_release.ps1" @verify
+    Write-Host 'PASS pinned customer setup signature without root installation'
 }
 function Test-Startup {
     $entry = (Test-Path -LiteralPath $runKey) -and
@@ -62,6 +83,12 @@ function Assert-Payload([string]$Version) {
         '1.1.0' = '5C0A9DB06F6139C3C27E918D3BA08FB665B89058906E643A98BABF355F4B5455'
         '1.2.2' = '8DBB024CD5D08CF7425E7F209B13FFED4A4033922FD30E5C6F2C4A3B095D766F'
     }
+    if ($Customer) {
+        $manifestHashes[$Version] = $release.manifest
+        Assert-NoRoot
+        $proof = & "$PSScriptRoot/verify_windows_release.ps1" @verify -InstalledRoot $root -ManifestSha256 $release.manifest
+        Write-Host "PASS $($proof.Mode) $($proof.Verified -join ', ')"
+    }
     if ((Get-FileHash -LiteralPath "$root\source\manifest.json").Hash -ne $manifestHashes[$Version]) {
         throw 'Unexpected payload manifest'
     }
@@ -70,6 +97,7 @@ function Assert-Payload([string]$Version) {
         '1.1.0' = '920db269640d1a8593a05af5c88aa965f0cd3d4c'
         '1.2.2' = '912c82a0bff5a1f23f5a30f1929912501462a731'
     }
+    if ($Customer) { $commits[$Version] = $release.commit }
     if ($inventory.commit -ne $commits[$Version] -or $inventory.version -ne $Version) { throw 'Source revision changed' }
     $count = 0
     foreach ($entry in $inventory.files.GetEnumerator()) {
@@ -108,9 +136,16 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
             $null = Invoke-RestMethod "$url/api/session" -SessionVariable web -TimeoutSec 5 -NoProxy
             $state = Invoke-RestMethod "$url/api/status" -WebSession $web -TimeoutSec 5 -NoProxy
             if ($state.version -ne $Version -or $state.cameras.Count -ne 0) { continue }
-            if ($Version -eq '1.2.2' -and
+            if (($Customer -or $Version -eq '1.2.2') -and
                 (Invoke-WebRequest "$url/" -WebSession $web -TimeoutSec 5 -NoProxy).Content -notmatch 'id="camera-pick"') {
                 throw 'Missing camera wizard'
+            }
+            if ($Customer) {
+                $archive = "$env:RUNNER_TEMP\source-check.zip"
+                Invoke-WebRequest "$url/api/source" -WebSession $web -TimeoutSec 15 -NoProxy -OutFile $archive
+                $manifest = Get-Content "$root\source\manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+                if ((Get-FileHash $archive).Hash -ne $manifest.source_sha256) { throw 'Source download mismatch' }
+                Write-Host 'PASS source download SHA-256'
             }
             Write-Host "PASS $Version live worker, heartbeat, dashboard API and empty camera list"
             return $worker.Id
@@ -121,12 +156,14 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
     throw "Gateway $Version unavailable ($reason), pulse=$pulseExists, listener=$listen"
 }
 
-$base = "$env:RUNNER_TEMP\1.1.0.exe"
-$next = "$env:RUNNER_TEMP\1.2.2.exe"
+$from = if ($Customer) { $release.version } else { '1.1.0' }
+$to = if ($Customer) { $release.version } else { '1.2.2' }
+$base = "$env:RUNNER_TEMP\$from.exe"
+$next = "$env:RUNNER_TEMP\$to.exe"
 Invoke-Setup $base 'install'
-Assert-Payload '1.1.0'
+Assert-Payload $from
 $null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
-$first = Wait-Gateway '1.1.0' 0
+$first = Wait-Gateway $from 0
 
 $markers = @{}
 $null = New-Item -ItemType Directory -Force -Path "$root\data\clips"
@@ -135,16 +172,27 @@ foreach ($name in 'config\gorgona.yaml','config\.env','data\clips\preserve.test'
     $markers[$name] = (Get-FileHash -LiteralPath "$root\$name").Hash
 }
 
+if ($Customer) {
+    $marker = "$root\src\rollback-$([guid]::NewGuid()).test"
+    [IO.File]::WriteAllText($marker, [guid]::NewGuid().ToString())
+    $markerHash = (Get-FileHash -LiteralPath $marker).Hash
+}
 Invoke-Setup $next 'fault' -ExpectRollback
-Assert-Payload '1.1.0'
+Assert-Payload $from
 Assert-Data
-$recovered = Wait-Gateway '1.1.0' $first
+$recovered = Wait-Gateway $from $first
+if ($Customer) {
+    if ((Get-FileHash -LiteralPath $marker).Hash -ne $markerHash) { throw 'Managed tree was not restored' }
+    Remove-Item -LiteralPath $marker
+    Write-Host 'PASS unique pre-failure file restored in managed directory'
+}
 Write-Host 'PASS automatic rollback and monitoring recovery'
 Invoke-Setup $next 'upgrade'
-Assert-Payload '1.2.2'
+Assert-Payload $to
 Assert-Data
-$updated = Wait-Gateway '1.2.2' $recovered
-Write-Host 'PASS in-place upgrade and camera wizard'
+$updated = Wait-Gateway $to $recovered
+if ($Customer) { Write-Host 'PASS in-place repair and camera wizard' }
+else { Write-Host 'PASS in-place upgrade and camera wizard' }
 Invoke-Setup "$root\unins000.exe" 'uninstall'
 Assert-Data
 if ((Test-Startup) -or (Test-Path $reg) -or (Test-Path "$root\runtime\python.exe") -or
@@ -152,4 +200,5 @@ if ((Test-Startup) -or (Test-Path $reg) -or (Test-Path "$root\runtime\python.exe
     (Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction SilentlyContinue)) {
     throw 'Uninstall left a running component or registration'
 }
+if ($Customer) { Assert-NoRoot }
 Write-Host 'PASS uninstall, startup removal and data retention'

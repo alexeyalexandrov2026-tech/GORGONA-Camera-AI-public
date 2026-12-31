@@ -1,5 +1,11 @@
 name: Windows installer lifecycle
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      customer:
+        description: Validate pinned customer installer and repair
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,6 +18,8 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
+    env:
+      CUSTOMER: ${{ inputs.customer }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -23,7 +31,10 @@ jobs:
           VM_LINKS: ${{ secrets.VM_VALIDATION_ECED00D }}
         run: |
           $links = $env:VM_LINKS | ConvertFrom-Json -AsHashtable
-          foreach ($version in '1.1.0','1.2.2') {
+          $versions = if ($env:CUSTOMER -eq 'true') {
+            (Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json).version
+          } else { '1.1.0','1.2.2' }
+          foreach ($version in $versions) {
             try {
               $url = [Uri]$links[$version]
               if ($url.Scheme -ne 'https' -or $url.Host -ne 'release-assets.githubusercontent.com') { throw }
@@ -34,4 +45,4 @@ jobs:
         shell: pwsh
         env:
           VM_HOST: ${{ runner.environment }}
-        run: ./scripts/test_windows_lifecycle.ps1
+        run: ./scripts/test_windows_lifecycle.ps1 -Customer:($env:CUSTOMER -eq 'true')
