@@ -14,7 +14,8 @@ $hashes = [ordered]@{
     '1.2.0' = '9b0a6ec739a8217c44c578d9dec51655f7c61ad261a174fe320bef6d99623325'
 }
 function Test-Startup {
-    $entry = Get-ItemPropertyValue -LiteralPath $runKey -Name GorgonaOneCherubim -ErrorAction SilentlyContinue
+    $entry = (Test-Path -LiteralPath $runKey) -and
+        ((Get-Item -LiteralPath $runKey).GetValueNames() -contains 'GorgonaOneCherubim')
     return [bool]($entry -or (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue))
 }
 if ((Test-Path -LiteralPath $root) -or (Test-Path $reg) -or (Test-Startup) -or
@@ -128,7 +129,7 @@ Write-Host 'PASS in-place upgrade and camera wizard'
 Invoke-Setup "$root\unins000.exe" 'uninstall'
 Assert-Data
 if ((Test-Startup) -or (Test-Path $reg) -or (Test-Path "$root\runtime\python.exe") -or
-    (Test-Path "$root\desktop\GORGONA Desktop.exe") -or (Get-Process -Id $updated -ErrorAction SilentlyContinue) -or
+    (Test-Path "$root\desktop\GORGONA Desktop.exe") -or (Get-Process | Where-Object { $_.Id -eq $updated }) -or
     (Get-NetTCPConnection -State Listen -LocalPort 8765 -ErrorAction SilentlyContinue)) {
     throw 'Uninstall left a running component or registration'
 }
