@@ -26,7 +26,7 @@ jobs:
       - run: python -m ruff check src tests scripts
       - run: python -m mypy
       - name: Tests with coverage
-        run: python -m pytest --cov=gorgona --cov-report=term --cov-report=xml
+        run: python -m pytest --cov=gorgona --cov-config=pyproject.toml --cov-branch --cov-report=term --cov-report=xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/check_installer_modes.ps1
-      - run: python -m pytest --cov=gorgona --cov-report=term --cov-report=xml
+      - run: python -m pytest --cov=gorgona --cov-config=pyproject.toml --cov-branch --cov-report=term --cov-report=xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
