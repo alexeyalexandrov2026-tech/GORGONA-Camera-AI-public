@@ -223,3 +223,22 @@ def test_the_read_guard_accepts_a_bearer_a_query_or_the_write_header() -> None:
 def test_an_origin_is_reduced_to_scheme_and_host() -> None:
     assert _origin_of("http://127.0.0.1:8765/dashboard?x=1") == "http://127.0.0.1:8765"
     assert _origin_of("null") == "null"
+
+
+async def test_camera_setup_requires_local_owner(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gorgona.api import cameras
+    from gorgona.camera import onboarding
+
+    path = "/api/cameras/setup/find"
+    monkeypatch.setattr(onboarding, "discover", lambda: [])
+    response = await _request(api, path, method="POST", headers=OWNER, payload={})
+    assert response.status_code == 403
+    monkeypatch.setattr(cameras, "local_request", lambda request: True)
+    assert (await _request(api, path, method="POST", headers=OWNER, payload={})).status_code == 403
+    monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
+    allowed = await _request(api, path, method="POST", headers=OWNER, payload={})
+    assert allowed.status_code == 200 and allowed.json() == {"devices": []}
+    missing = await _request(api, "/api/cameras/entrance/password", method="POST",
+                             headers=OWNER, payload={"authorization": "not-in-response"})
+    assert missing.status_code == 422
+    assert "not-in-response" not in str(missing.json())

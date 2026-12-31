@@ -90,6 +90,7 @@ class ReconnectConfig(BaseModel):
 class CameraConfig(BaseModel):
     model_config = {"extra": "forbid"}
     _url_template: str | None = PrivateAttr(default=None)
+    _credential_error: bool = PrivateAttr(default=False)
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
@@ -98,6 +99,8 @@ class CameraConfig(BaseModel):
     control_port: Port = 6001
     stream_port: Port = 6002
     http_port: Port = 80
+    onvif_https: bool = False
+    shared_login: bool = True
     channel: int = Field(0, ge=0, le=31)
     stream: Literal["main", "sub"] = "sub"
     # RTSP/MJPEG/snapshot/file URL. The loader resolves {user}/{password}/{host} placeholders.

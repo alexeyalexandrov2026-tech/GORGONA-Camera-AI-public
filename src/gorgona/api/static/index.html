@@ -208,17 +208,78 @@
 
 <dialog id="hd-dialog" class="hd-dialog" aria-labelledby="hd-title"><div class="hd-head"><h2 id="hd-title">HD</h2><span id="hd-info" class="hd-info"></span><button id="hd-close" aria-label="Close">✕</button></div><div class="hd-wrap"><video id="hd-video" class="hidden" muted autoplay playsinline></video><canvas id="hd-boxes"></canvas><div id="hd-status" class="hd-status">Connecting to the HD stream…</div></div></dialog>
 <dialog id="login-dialog" aria-labelledby="login-title"><form id="login-form"><h2 id="login-title">Sign in to GORGONA</h2><p id="login-hint">Open the personal access link you were sent, or enter an access token.</p><label>Access token <input id="login-token" type="password" required autocomplete="current-password"/></label><div id="login-error" class="notice" role="alert"></div><div class="dialog-actions"><button class="primary" type="submit">Sign in</button></div></form></dialog>
-<dialog id="camera-dialog" aria-labelledby="camera-dialog-title"><form id="camera-form"><h2 id="camera-dialog-title">Add camera</h2><div class="form-grid">
+<dialog id="camera-dialog" aria-labelledby="camera-dialog-title">
+<h2 id="camera-dialog-title">Add camera</h2>
+<ol class="camera-steps" aria-label="Camera setup"><li>1 · Source</li><li>2 · Connection</li><li>3 · Review</li></ol>
+<section id="camera-pick">
+<h3>How is the camera connected?</h3>
+<p class="field-help">For a network camera, connect this computer to the same network. Search uses a single local ONVIF request. No passwords are sent.</p>
+<button id="find-devices" class="primary" type="button">Find cameras on this network</button>
+<div role="status" class="notice" id="find-status"></div><div id="found-devices"></div>
+<h3>Choose manually</h3>
+<div class="camera-choices">
+<button type="button" data-source="onvif">Network camera<small>ONVIF · automatic stream path</small></button>
+<button type="button" data-source="rtsp">Stream address<small>RTSP · camera or recorder</small></button>
+<button type="button" data-source="hd_vendor">Anko / HD recorder<small>Find connected channels</small></button>
+<button type="button" data-source="usb">Local device<small>USB · webcam · HDMI capture</small></button>
+<button type="button" data-source="mjpeg">Web camera<small>MJPEG or HTTP snapshots</small></button>
+<button type="button" data-source="rtmp">Video gateway<small>RTMP · RTMPS · SRT</small></button>
+</div>
+<p class="field-help">For an analog camera, select its recorder or capture card. For an app-only camera, check whether its maker offers a local stream or bridge.</p>
+<div class="dialog-actions"><button type="button" data-close-dialog="camera-dialog">Cancel</button></div>
+</section>
+<form id="camera-form" hidden>
+<div id="connection-fields">
+<div class="form-grid">
 <label>Name<input id="cam-name" required maxlength="100"/></label><label>Identifier<input id="cam-id" required pattern="[a-z0-9][a-z0-9_-]{0,63}"/></label>
 <label>Type<select id="cam-kind"><option value="hd_vendor">NVR Anko / HD (6001/6002)</option><option value="onvif">ONVIF Media / RTSP</option><option value="rtsp">RTSP</option><option value="usb">USB / capture device</option><option value="rtmp">RTMP / RTMPS</option><option value="srt">SRT caller</option><option value="mjpeg">MJPEG</option><option value="snapshot">HTTP snapshots</option></select></label><label>IP address / device name<input id="cam-host" required placeholder="192.168.1.100" autocomplete="off"/></label>
 <label>User name<input id="cam-username" autocomplete="off"/></label><label>Password<input id="cam-password" type="password" autocomplete="new-password"/></label>
 <label>Channel (from 1)<input id="cam-channel" type="number" min="1" max="32" required value="1"/></label><label>Stream<select id="cam-stream"><option value="sub">Sub stream — lighter load</option><option value="main">Main stream — more detail</option></select></label>
-<label>ONVIF HTTP port<input id="cam-http_port" type="number" min="1" max="65535" value="80" required/></label>
+<label class="check"><input type="checkbox" id="cam-onvif_https"/> ONVIF via HTTPS</label>
+<label>ONVIF service port<input id="cam-http_port" type="number" min="1" max="65535" value="80" required/></label>
 <label>RTSP transport<select id="cam-transport"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
 <label>Control port<input id="cam-control_port" type="number" min="1" max="65535" required/></label><label>Video port<input id="cam-stream_port" type="number" min="1" max="65535" required/></label>
 <label>Recording rate, frames/s<input id="cam-target_fps" type="number" min="1" max="60" required/></label><label>NVR channels to check<input id="discover-count" type="number" min="1" max="32" value="4"/></label>
 <label class="wide">Stream URL<input id="cam-url" placeholder="rtsp://{user}:{password}@{host}:554/stream"/><span class="field-help">Use {user}, {password}, {host}; the password goes in its own field.</span></label></div>
-<p id="cam-hint" class="field-help"></p><div class="toolbar"><button id="camera-test" type="button">Test video</button><button id="camera-discover" type="button">Find NVR channels</button></div><div id="form-message" class="notice" role="status"></div><div id="discovery-list" class="toolbar"></div><div class="dialog-actions"><button type="button" data-close-dialog="camera-dialog">Cancel</button><button id="camera-save" class="primary" type="submit">Save camera</button></div></form></dialog>
+<p id="cam-hint" class="field-help"></p>
+<div class="toolbar"><button id="identify-device" type="button">Read manufacturer and model</button><button id="camera-discover" type="button">Find NVR channels</button></div>
+<div id="device-identity" class="notice" role="status"></div>
+<div id="discovery-list" class="toolbar"></div>
+<details id="login-help"><summary>Need help with the camera password?</summary>
+<div class="form-grid"><label class="wide">Manufacturer<select id="camera-maker">
+<option value="other">Other or unknown</option><option value="hikvision">Hikvision</option><option value="dahua">Dahua</option><option value="reolink">Reolink</option><option value="axis">Axis</option></select></label></div>
+<p id="camera-help-text"></p><p class="field-help" id="camera-support"></p>
+<p>Use the manufacturer's app or local device menu to recover access. A factory reset may erase settings. After recovery, enter the new login above and test video.</p>
+<button type="button" id="make-login">Generate a password for device setup</button>
+<p class="field-help">Generating a password fills the field only. Set it on the device first. On Windows, saved camera logins are protected for this Windows user.</p>
+<label><input type="checkbox" id="show-login"/> Show password temporarily</label>
+</details>
+</div>
+<div id="camera-review" class="notice" hidden></div>
+<div id="form-message" class="notice" role="status"></div>
+<div class="dialog-actions">
+<button type="button" data-close-dialog="camera-dialog">Cancel</button>
+<button id="camera-back" type="button">Back</button>
+<button id="camera-test" type="button" class="primary">Test video</button>
+<button id="camera-save" type="submit" class="primary">Save camera</button>
+</div></form></dialog>
+<dialog id="account-dialog" aria-labelledby="account-title"><form id="account-form">
+<h2 id="account-title">Change password on the camera</h2>
+<p id="account-target"></p>
+<p>Only for ONVIF devices supporting account management over trusted HTTPS. Select only channels on this device that use the same account. Other apps may need the new password.</p>
+<div class="form-grid">
+<fieldset class="wide" id="account-channels"><legend>Channels to reconnect</legend></fieldset>
+<label>Saved camera username<input id="account-user" autocomplete="off" required maxlength="128"/></label>
+<label>ONVIF HTTPS port<input type="number" id="account-port" min="1" max="65535" required value="443"/></label>
+<label>Device administrator<input id="account-admin" autocomplete="off" required maxlength="128"/></label>
+<label>Administrator password<input id="account-auth" type="password" required autocomplete="new-password"/></label>
+<label class="wide">New camera password<input type="password" id="account-new" autocomplete="new-password" required minlength="12" maxlength="128"/></label>
+</div>
+<div class="toolbar"><button type="button" id="account-generate">Generate password</button><label><input id="account-show" type="checkbox"/> Show</label></div>
+<label><input id="account-confirm" type="checkbox" required/> I have saved the new password and authorize this device change.</label>
+<div id="account-status" role="status" class="notice"></div>
+<div class="dialog-actions"><button type="button" id="account-close">Cancel</button><button class="primary" id="account-submit">Change on device</button></div>
+</form></dialog>
 <dialog id="zone-dialog" aria-labelledby="zone-title"><h2 id="zone-title">Zones</h2><label>Saved zone <select id="zone-select"></select></label><div class="zone-wrap"><img id="zone-image" alt="Camera frame for drawing a zone"/><canvas id="zone-canvas" width="960" height="540" aria-label="Click to add a zone vertex"></canvas></div><p class="field-help">Click the image to mark the vertices, or add coordinates from the keyboard.</p><label>Name <input id="zone-name"/></label><label>Zone type <select id="zone-kind"><option value="ignore">Do not watch — ignore motion and objects inside</option><option value="include">Watch — monitor here, with its own settings</option></select></label><div id="zone-watch" class="toolbar zone-watch"><label class="check"><input type="checkbox" id="zone-person"/> People</label><label class="check"><input type="checkbox" id="zone-vehicle"/> Vehicles</label><label class="check"><input type="checkbox" id="zone-animal"/> Animals</label><label>Sensitivity <select id="zone-sensitivity"><option value="low">Low — fewer false alarms</option><option value="medium">Normal</option><option value="high">High — miss nothing</option></select></label><label>This place is <select id="zone-role"><option value="">the same as the whole camera</option><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label></div><label>This camera's whole view is <select id="camera-role"><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label><p class="field-help">The place sets the threat level: a person in the street is no threat, in the backyard at night a serious one.</p><p class="field-help" id="zone-kind-help"></p><div class="toolbar"><label>X, % <input class="u-15" id="zone-x" type="number" min="0" max="100" value="10"/></label><label>Y, % <input class="u-15" id="zone-y" type="number" min="0" max="100" value="10"/></label><button id="zone-add-point">Add point</button><button id="zone-undo">Undo point</button><button id="zone-clear">Clear outline</button></div><p id="zone-points"></p><div id="zone-message" class="notice" role="status"></div><div class="dialog-actions"><button class="danger" id="zone-delete">Delete zone</button><button data-close-dialog="zone-dialog">Cancel</button><button class="primary" id="zone-save">Save zone</button></div></dialog>
 <script src="/static/manage.js"></script>
 <script src="/static/app.js"></script>

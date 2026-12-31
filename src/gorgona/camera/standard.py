@@ -97,7 +97,9 @@ class FfmpegNetworkSource(CameraSource):
         if reader is None:
             raise CameraConnectError("source not open")
         if not reader.alive and not reader._q:  # process exited
-            raise CameraError(f"ffmpeg exited: {reader.stderr_tail[-200:]}")
+            reason = ("Connection refused" if "Connection refused" in reader.stderr_tail
+                      else "stream lost")
+            raise CameraError(f"ffmpeg exited: {reason}")
         return reader.read()
 
     def close(self) -> None:
@@ -134,7 +136,7 @@ class SnapshotSource(CameraSource):
         img = self._fetch()
         if img is None:
             raise CameraConnectError(
-                f"snapshot camera '{self.camera_id}': no image from {self._url}"
+                f"snapshot camera '{self.camera_id}': no image received"
             )
         self._info = SourceInfo(
             transport="snapshot",
@@ -147,13 +149,16 @@ class SnapshotSource(CameraSource):
 
     def _fetch(self) -> BGRImage | None:
         try:
-            r = self._session.get(self._url, timeout=self._cam.read_timeout_s)
+            r = self._session.get(self._url, timeout=self._cam.read_timeout_s,
+                                  allow_redirects=False)
+            if getattr(r, "is_redirect", False):
+                return None
             r.raise_for_status()
             buf = np.frombuffer(r.content, dtype=np.uint8)
             img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
             return cast(BGRImage | None, img)
         except Exception as exc:  # transient — treated as staleness by the ingest loop
-            log.debug("snapshot fetch failed (%s): %s", self.camera_id, exc)
+            log.debug("snapshot fetch failed (%s): %s", self.camera_id, type(exc).__name__)
             return None
 
     def read(self) -> Frame | None:

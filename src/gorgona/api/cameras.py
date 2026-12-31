@@ -18,17 +18,19 @@ the event loop that is also serving MJPEG and SSE.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
+from ..camera import onboarding
 from ..config.schema import Role, ZoneConfig
 from ..core.errors import ConfigError, GorgonaError
 from ..obs.logging import get_logger
 from ..service.control import CameraController, CameraNotFoundError, DuplicateCameraError
-from .auth import DashboardAuth
+from .auth import DashboardAuth, local_request
 from .state import ApiState
 
 log = get_logger("SYSTEM", "gorgona.api.cameras")
@@ -56,6 +58,7 @@ class CameraSpec(BaseModel):
     stream_port: int | None = Field(default=None, ge=1, le=65535)
     http_port: int | None = Field(default=None, ge=1, le=65535)
     channel: int | None = Field(default=None, ge=0, le=31)
+    onvif_https: bool | None = None
     transport: Literal["tcp", "udp"] | None = None
     stream: str | None = None
     url: str | None = None
@@ -64,6 +67,16 @@ class CameraSpec(BaseModel):
     password: str | None = None
     zones: list[ZoneConfig] | None = None
     role: Role | None = None  # what the whole picture is to the house (pipeline/threat.py)
+
+    @field_validator("url")
+    @classmethod
+    def safe_template(cls, value: str | None) -> str | None:
+        if value:
+            parsed = urlsplit(value)
+            if (parsed.username not in (None, "{user}")
+                    or parsed.password not in (None, "{password}")):
+                raise ValueError("Use the separate camera login fields and URL placeholders")
+        return value
 
     def payload(self) -> dict[str, Any]:
         """Only the fields the caller actually sent, minus the credentials."""
@@ -83,6 +96,27 @@ class DiscoverRequest(BaseModel):
     max_channels: int = Field(default=8, ge=1, le=32)
 
 
+class DeviceInfo(BaseModel):
+    model_config = {"extra": "forbid"}
+    host: str = Field(max_length=64)
+    port: int = Field(ge=1, le=65535)
+    secure: bool = False
+    username: str = Field(default="", max_length=128)
+    password: SecretStr = SecretStr("")
+
+
+class Rotation(BaseModel):
+    model_config = {"extra": "forbid"}
+    host: str = Field(min_length=1, max_length=64)
+    port: int = Field(ge=1, le=65535)
+    account: str = Field(min_length=1, max_length=128)
+    admin: str = Field(min_length=1, max_length=128)
+    authorization: SecretStr = Field(min_length=1, max_length=256)
+    replacement: SecretStr = Field(min_length=12, max_length=128)
+    targets: list[str] = Field(min_length=1, max_length=64)
+    confirm: Literal[True]
+
+
 def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
     router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 
@@ -95,6 +129,43 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
         if not state.config.dashboard.allow_write_api:
             raise HTTPException(status_code=403, detail="write API disabled by configuration")
         auth.require_write(request)
+
+    def require_local_owner(request: Request) -> None:
+        require_write(request)
+        if not local_request(request) or not auth.is_owner(request):
+            raise HTTPException(403, "Open this setting on the gateway computer.")
+
+    @router.post("/setup/find")
+    def find_devices(request: Request) -> dict[str, Any]:
+        require_local_owner(request)
+        try:
+            return {"devices": [asdict(d) for d in onboarding.discover()]}
+        except ConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post("/setup/identify")
+    def device_identity(body: DeviceInfo, request: Request) -> dict[str, str]:
+        require_local_owner(request)
+        try:
+            return onboarding.identify(body.host, body.port, body.secure, body.username,
+                                       body.password.get_secret_value())
+        except ConfigError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @router.post("/{camera_id}/password")
+    def rotate(camera_id: str, body: Rotation, request: Request) -> dict[str, list[str]]:
+        require_local_owner(request)
+        try:
+            count = controller().rotate(
+                camera_id, body.host, body.account, body.port, body.admin,
+                body.authorization.get_secret_value(), body.replacement.get_secret_value(),
+                body.targets
+            )
+            return {"updated": count}
+        except CameraNotFoundError:
+            raise HTTPException(404, "Unknown camera") from None
+        except ConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     # -- reads ---------------------------------------------------------------------------
     @router.get("")

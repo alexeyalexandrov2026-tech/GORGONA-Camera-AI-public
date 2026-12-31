@@ -71,8 +71,11 @@ def stream_url(template: str, user: str, password: str, host: str) -> str:
 
 def _inject_camera_secrets(cam: CameraConfig) -> None:
     upper = cam.id.upper().replace("-", "_")
-    user = get_secret(f"CAMERA_{upper}_USERNAME") or get_secret("CAMERA_USERNAME")
-    pwd = get_secret(f"CAMERA_{upper}_PASSWORD") or get_secret("CAMERA_PASSWORD")
+    user = get_secret(f"CAMERA_{upper}_USERNAME")
+    pwd = get_secret(f"CAMERA_{upper}_PASSWORD")
+    if cam.shared_login:
+        user = user or get_secret("CAMERA_USERNAME")
+        pwd = pwd or get_secret("CAMERA_PASSWORD")
     if user is not None:
         cam.username = SecretStr(user)
     if pwd is not None:
@@ -132,7 +135,17 @@ def load_config(
     if not inject_secrets:
         return cfg
     for cam in cfg.cameras:
-        _inject_camera_secrets(cam)
+        try:
+            _inject_camera_secrets(cam)
+        except ConfigError:
+            # A missing Windows profile must not take unrelated cameras offline.
+            from ..obs.logging import get_logger
+
+            cam.enabled = False
+            cam._credential_error = True
+            get_logger("SYSTEM", "gorgona.config").error(
+                "Re-enter the camera login on this Windows profile for %s", cam.id
+            )
     # Register alert/webhook/dashboard secrets for redaction (read lazily by providers too).
     for name in ("TELEGRAM_BOT_TOKEN", "SMTP_PASSWORD", "GORGONA_DASHBOARD_TOKEN", "WEBHOOK_URL"):
         get_secret(name)

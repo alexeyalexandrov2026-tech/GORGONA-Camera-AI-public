@@ -3,7 +3,7 @@ param([string]$Root, [string]$BinaryRoot, [switch]$SkipCompile,
       [Parameter(Mandatory=$true)][string]$Inventory,
       [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InventorySha256,
       [switch]$InnoLicenseConfirmed, [string]$SignerThumbprint, [string]$TimestampUrl,
-      [string]$BuildPython)
+      [string]$BuildPython, [switch]$VersionedStage)
 $ErrorActionPreference = 'Stop'
 if ($RcTestMode -and $LifecycleTestMode) { throw 'Test modes are mutually exclusive' }
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
@@ -41,6 +41,10 @@ $dirty = & git -C $Root status --porcelain --untracked-files=all
 if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Build requires a clean Git checkout' }
 $head = (& git -C $Root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not read source commit' }
+if ($VersionedStage) {
+    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric stage version' }
+    $stage = Join-Path (Split-Path -Parent $stage) ("stage-" + $Version)
+}
 if (Test-Path -LiteralPath $stage) { throw 'Use a clean stage. Previous build retained.' }
 $buildDir = Split-Path -Parent $stage
 if ((Test-Path -LiteralPath $buildDir) -and

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 from ..obs.logging import register_secret
+from .vault import reveal
 
 
 def get_secret(name: str) -> str | None:
@@ -15,6 +16,8 @@ def get_secret(name: str) -> str | None:
         val = val.strip()
     if not val:
         return None
+    if name.startswith("CAMERA_"):
+        val = reveal(name, val)
     register_secret(val)
     return val
 

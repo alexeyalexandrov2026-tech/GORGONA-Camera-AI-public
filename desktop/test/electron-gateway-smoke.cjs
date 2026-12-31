@@ -152,6 +152,39 @@ async function verify() {
     await evaluate('if(window.realRenderCams) renderCams=window.realRenderCams; true');
   }
 
+  // Exercise the wizard in Chromium with a local UI fixture, no camera or LAN access.
+  const setup = await evaluate(`(async () => {
+    const real = dashboardRequest;
+    const seen = [];
+    dashboardRequest = async (path,method,data) => {
+      if(path==="/api/cameras/setup/find")return {devices:[{host:"192.168.1.30",name:"Lobby",port:8000}]};
+      if(path==="/api/cameras/setup/identify")return {manufacturer:"Axis",model:"Fixture"};
+      if(path==="/api/cameras/test"){seen.push(data.kind);return {ok:true,width:640,height:480,codec:"h264"};}
+      if(path==="/api/cameras"&&method==="POST"){seen.push("saved");return {id:data.id};}
+      return real(path,method,data);
+    };
+    try{
+      editCamera();
+      await $("find-devices").onclick({target:$("find-devices")});
+      $("found-devices").firstElementChild.click();
+      if($("cam-host").value!=="192.168.1.30"||$("cam-http_port").value!=="8000")return false;
+      await $("identify-device").onclick({target:$("identify-device")});
+      if($("camera-maker").value!=="axis")return false;
+      $("make-login").click();
+      if($("cam-password").value.length!==20)return false;
+      await $("camera-test").onclick({target:$("camera-test")});
+      if(cameraStep!==2||!$("camera-review").textContent.includes("640"))return false;
+      $("camera-back").click();$("camera-back").click();
+      document.querySelector('[data-source="usb"]').click();
+      if(!document.getElementById("cam-host").disabled||cameraSpec().password)return false;
+      await $("camera-test").onclick({target:$("camera-test")});
+      await $("camera-form").onsubmit({preventDefault(){}});
+      return seen.join(",")==="onvif,usb,saved"&&!$("camera-dialog").open;
+    }finally{dashboardRequest=real;}
+  })()`);
+  assert.equal(setup,true);
+  console.log('PASS camera wizard discovery, identity, recovery, password, preview check, USB and save');
+
   // Provide only a local subscription fixture. Never send notifications or request permission.
   const push = await evaluate(`(async () => {
     const key = await currentPushKey();

@@ -68,8 +68,9 @@ class OnvifSource(CameraSource):
                 '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
                 f"{_ws_security(user, pwd)}<s:Body>{operation}</s:Body></s:Envelope>"
             )
+            scheme = "https" if self._cam.onvif_https else "http"
             response = requests.post(
-                f"http://{self._cam.host}:{self._cam.http_port}{path}",
+                f"{scheme}://{self._cam.host}:{self._cam.http_port}{path}",
                 data=envelope.encode(), timeout=min(remaining, 3.0), allow_redirects=False,
                 headers={"Content-Type": "application/soap+xml; charset=utf-8"},
                 stream=True,

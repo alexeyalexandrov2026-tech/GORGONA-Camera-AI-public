@@ -284,7 +284,7 @@ def jpeg(w: int = 32, h: int = 24) -> bytes:
 
 def test_a_snapshot_camera_fetches_and_decodes_jpegs() -> None:
     source = SnapshotSource(cam(kind="snapshot", snapshot_interval_s=0.01))
-    source._session.get = lambda url, timeout: _Response(jpeg())  # type: ignore[method-assign]
+    source._session.get = lambda url, timeout, allow_redirects: _Response(jpeg())  # type: ignore[method-assign]
     source.open()
     assert (source.info.width, source.info.height) == (32, 24)
     frame = source.read()
@@ -295,7 +295,7 @@ def test_a_snapshot_camera_fetches_and_decodes_jpegs() -> None:
 
 def test_a_snapshot_camera_that_answers_nothing_cannot_be_opened() -> None:
     source = SnapshotSource(cam(kind="snapshot"))
-    source._session.get = lambda url, timeout: _Response(b"", 500)  # type: ignore[method-assign]
+    source._session.get = lambda url, timeout, allow_redirects: _Response(b"", 500)  # type: ignore[method-assign]
     with pytest.raises(CameraConnectError):
         source.open()
 

@@ -19,12 +19,15 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import ValidationError
 
+from ..camera import onboarding
 from ..config.loader import _inject_camera_secrets, stream_url
 from ..config.schema import AlertsConfig, AppConfig, CameraConfig, SecurityConfig
+from ..config.vault import protect
 from ..config.writer import camera_env_keys, save_cameras, upsert_env
 from ..core.errors import ConfigError, GorgonaError
 from ..obs.logging import get_logger
@@ -68,12 +71,91 @@ class DiscoveredChannel:
     height: int = 0
 
 
+def validate_connection(cam: CameraConfig) -> None:
+    """Dashboard endpoints may reuse credentials only for the configured recipient."""
+    host = cam.host or ""
+    if any(c in host for c in "/\\?#@%{}") or any(c.isspace() for c in host):
+        raise ConfigError("Enter a host without a path or credentials.")
+    if ":" in host and not (host.startswith("[") and host.endswith("]")):
+        raise ConfigError("Enter ports separately from the host.")
+    template = cam._url_template or cam.url
+    if not template or cam.kind == "file":
+        return
+    schemes = {"rtsp": ("rtsp", "rtsps"), "snapshot": ("http", "https"),
+               "mjpeg": ("http", "https"), "rtmp": ("rtmp", "rtmps"), "srt": ("srt",)}
+    try:
+        parts = urlsplit(template.replace("{host}", host))
+        if (parts.scheme not in schemes.get(cam.kind, ())
+                or parts.hostname != host.strip("[]").lower() or parts.port == 0
+                or parts.username not in (None, "{user}") or parts.fragment
+                or parts.password not in (None, "{password}") or "\\" in template
+                or any(c.isspace() for c in template) or parts.netloc.count("@") > 1
+                or any(t in parts.path + parts.query for t in ("{user}", "{password}"))
+                or any(k.lower() in {"pass", "pwd", "password", "token", "key", "auth",
+                                     "access_token", "apikey", "signature", "secret"}
+                       for k, _ in parse_qsl(parts.query))):
+            raise ValueError
+    except ValueError:
+        raise ConfigError("Use the same camera host and separate login fields.") from None
+
+
 class CameraController:
     def __init__(self, supervisor: Supervisor) -> None:
         self._change_lock = threading.RLock()
         self._sup = supervisor
         self._cfg: AppConfig = supervisor._cfg
         self._root: Path = supervisor._cfg.root
+
+    def _audit(self, camera_id: str, action: Literal["create", "edit", "delete", "rotate"],
+               result: Literal["requested", "saved", "unconfirmed", "reconnect_required"]) -> None:
+        try:
+            onboarding.audit(self._root / self._cfg.storage.data_dir, camera_id, action, result)
+        except OSError:
+            if result == "requested":
+                raise ConfigError("Cannot write the local camera audit log.") from None
+            log.error("Cannot record camera action for %s", camera_id)
+
+    def rotate(self, camera_id: str, expected_host: str, account: str,
+               port: int, admin: str, secret: str, replacement: str,
+               targets: list[str]) -> list[str]:
+        """Only commit credentials after the device acknowledges the change."""
+        with self._change_lock:
+            cam = self._find(camera_id)
+            if (not cam.host or cam.host != expected_host or not cam.username
+                    or cam.username.get_secret_value() != account
+                    or cam.kind not in ("onvif", "rtsp", "mjpeg", "snapshot")):
+                raise ConfigError("Check the saved device address and exact camera username.")
+            linked = [c for c in self._cfg.cameras if c.host == cam.host and c.username
+                      and c.username.get_secret_value() == account and c.id in targets
+                      and c.kind in ("rtsp", "onvif", "mjpeg", "snapshot")]
+            if camera_id not in targets or sorted(c.id for c in linked) != sorted(targets):
+                raise ConfigError("Select only channels sharing this device and login.")
+            values = {}
+            for item in linked:
+                validate_connection(item)
+                user_key, pwd_key = camera_env_keys(item.id)
+                values[user_key] = protect(user_key, account)
+                values[pwd_key] = protect(pwd_key, replacement)
+            self._audit(camera_id, "rotate", "requested")
+            try:
+                onboarding.change_password(cam.host, port, admin, secret, account, replacement)
+            except ConfigError:
+                self._audit(camera_id, "rotate", "unconfirmed")
+                raise
+            try:
+                upsert_env(self.env_path, values)
+                for item in linked:
+                    refreshed = CameraConfig.model_validate(item.model_dump(mode="json"))
+                    _inject_camera_secrets(refreshed)
+                    self._sup.update_camera(refreshed)
+                    self._audit(item.id, "rotate", "saved")
+            except Exception:
+                self._audit(camera_id, "rotate", "reconnect_required")
+                raise ConfigError(
+                    "Device confirmed the change. Save the new login in camera settings "
+                    "and reconnect. Do not repeat the password change."
+                ) from None
+            return [item.id for item in linked]
 
     # -- paths ---------------------------------------------------------------------------
     def set_lan(self, enabled: bool) -> None:
@@ -148,6 +230,7 @@ class CameraController:
         for cam in list(self._cfg.cameras):
             row = cam.model_dump(mode="json")
             row["has_credentials"] = bool(cam.username and cam.password)
+            row["login_required"] = cam._credential_error
             pipe = pipes.get(cam.id)
             if pipe is not None:
                 s = pipe.status
@@ -172,11 +255,18 @@ class CameraController:
             if any(c.id == cid for c in self._cfg.cameras):
                 raise DuplicateCameraError(f"camera already exists: {cid}")
 
+            if any(camera_env_keys(c.id) == camera_env_keys(cid) for c in self._cfg.cameras):
+                raise ConfigError("Choose a different camera identifier.")
+            spec = {**spec, "shared_login": False}
             candidate = self._validated([*self._dump_existing(), spec])
             cam = candidate.camera(cid)
-            username, password = self._resolve_credentials("", username, password, cam.host or "")
+            if cam.kind == "hd_vendor":
+                username, password = self._resolve_credentials(
+                    "", username, password, cam.host or ""
+                )
             self._persist(candidate, cam, username, password)
             self._sup.add_camera(cam)
+            self._audit(cid, "create", "saved")
             return cid
 
     def update(self, camera_id: str, patch: dict[str, Any]) -> None:
@@ -185,10 +275,13 @@ class CameraController:
             username = patch.pop("username", None)
             password = patch.pop("password", None)
 
+            if current._credential_error and not (username and password):
+                raise ConfigError("Enter the camera username and password on this Windows profile.")
             merged = current.model_dump(mode="json")
             if (patch.get("kind", current.kind) != current.kind
                     or patch.get("host", current.host) != current.host):
                 merged["url"] = None
+                merged["shared_login"] = False
                 if (current.username or current.password) and not (username and password):
                     raise ConfigError("Re-enter credentials or use a new camera ID")
             merged.update(patch)
@@ -201,6 +294,7 @@ class CameraController:
             cam = candidate.camera(camera_id)
             self._persist(candidate, cam, username, password)
             self._sup.update_camera(cam)
+            self._audit(camera_id, "edit", "saved")
 
     def delete(self, camera_id: str) -> None:
         with self._change_lock:
@@ -209,6 +303,7 @@ class CameraController:
             candidate = self._validated(remaining)
             save_cameras(self.config_path, candidate.cameras)
             self._sup.remove_camera(camera_id)
+            self._audit(camera_id, "delete", "saved")
 
         # -- device probing ------------------------------------------------------------------
 
@@ -226,7 +321,12 @@ class CameraController:
                 spec = {**saved.model_dump(mode="json"), **spec}
                 break
         channel = int(spec.get("channel") or 0)
-        user, pwd = self._resolve_credentials(camera_id, username, password, host)
+        if spec.get("kind", "hd_vendor") == "hd_vendor" or any(
+            c.id == camera_id and c.kind == spec.get("kind") for c in self._cfg.cameras
+        ):
+            user, pwd = self._resolve_credentials(camera_id, username, password, host)
+        else:
+            user, pwd = username or "", password or ""
         if spec.get("kind", "hd_vendor") != "hd_vendor":
             from pydantic import SecretStr
 
@@ -241,6 +341,7 @@ class CameraController:
                     "read_timeout_s": PROBE_TIMEOUT_S,
                 }
                 cam = CameraConfig.model_validate(candidate)
+                validate_connection(cam)
                 cam.username, cam.password = SecretStr(user), SecretStr(pwd)
                 if cam.url:
                     cam._url_template = cam.url
@@ -320,9 +421,9 @@ class CameraController:
         user_key, pwd_key = camera_env_keys(camera_id)
         values = {}
         if username:
-            values[user_key] = username
+            values[user_key] = protect(user_key, username)
         if password:
-            values[pwd_key] = password
+            values[pwd_key] = protect(pwd_key, password)
         if values:
             upsert_env(self.env_path, values)
 
@@ -331,10 +432,15 @@ class CameraController:
     ) -> None:
         from ..config.writer import _atomic_write
 
+        validate_connection(cam)
         prior_file = self.env_path.read_text(encoding="utf-8") if self.env_path.exists() else None
         keys = camera_env_keys(cam.id)
         prior_env = {key: os.environ.get(key) for key in keys}
         try:
+            # Do not inherit credentials from a recycled identifier.
+            if (not any(c.id == cam.id for c in self._cfg.cameras)
+                    and any(os.environ.get(k) for k in keys)):
+                upsert_env(self.env_path, {k: "" for k in keys})
             self._write_credentials(cam.id, username, password)
             _inject_camera_secrets(cam)
             save_cameras(self.config_path, candidate.cameras)
