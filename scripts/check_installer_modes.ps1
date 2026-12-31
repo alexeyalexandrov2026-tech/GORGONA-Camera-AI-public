@@ -28,10 +28,18 @@ foreach ($mode in @('release','rc','lifecycle','both')) {
     $flags = @('/O-', "/DStageDir=$StageDir")
     if ($mode -in @('rc','both')) { $flags += '/DRcTestMode=1' }
     if ($mode -in @('lifecycle','both')) { $flags += '/DLifecycleTestMode=1' }
-    $log = & $Compiler @flags $iss 2>&1 | Out-String
-    $code = $LASTEXITCODE
+    # Windows PowerShell 5 turns native stderr into terminating errors under Stop.
+    # Capture diagnostics and evaluate the compiler exit status explicitly.
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $log = & $Compiler @flags $iss 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
     if ($mode -eq 'both') {
-        if ($code -eq 0 -or $log -notmatch 'Test modes are mutually exclusive') { throw $log }
+        if ($code -eq 0 -or ($log -replace '\s+', ' ') -notmatch 'Test modes are mutually exclusive') { throw $log }
     } elseif ($code -ne 0) { throw $log }
     Write-Output "Expected result for $mode (ISCC $code)"
 }

@@ -231,11 +231,27 @@ function Queue-Upgrade([string]$SourceInstaller) {
     Write-Output 'QUEUED. Current monitoring continues. Restart Windows without force when ready; upgrade runs at next login.'
 }
 
+function Assert-StartupSafe($State) {
+    Assert-PlainPath $script:InstallRoot
+    if (@(Get-UpgradeInstallers $state).Count) { throw 'Installer still active; recovery refused' }
+    foreach ($name in @('.gorgona-install-backup','data\.gorgona-install-stop.json','data\.gorgona-install-resume.json')) {
+        if (Test-Path -LiteralPath (Join-Path $script:InstallRoot $name)) {
+            throw 'Installation files need recovery before monitoring can restart'
+        }
+    }
+    foreach ($name in @('runtime\pythonw.exe','scripts\run_service.py','config\gorgona.yaml')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $script:InstallRoot $name) -PathType Leaf)) {
+            throw 'Interrupted installation is incomplete; recovery refused'
+        }
+    }
+}
+
 function Resume-Upgrade {
     $state = Read-State
     if ($state.status -ne 'queued') { throw 'Upgrade is not queued' }
     $failure = $null
     $exitCode = $null
+    $installationAttempted = $false
     try {
         if ($state.bootId -eq (Get-BootId)) { throw 'Windows has not restarted; cold upgrade refused' }
         Assert-PlainPath $script:InstallRoot
@@ -245,6 +261,7 @@ function Resume-Upgrade {
         Save-State $state
         $log = Join-Path $script:StageRoot 'setup.log'
         $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="" /DIR="' + $script:InstallRoot + '" /LOG="' + $log + '"'
+        $installationAttempted = $true
         $setup = Start-Process -FilePath $state.installer -ArgumentList $arguments -WindowStyle Hidden -PassThru
         $setup.WaitForExit()
         $exitCode = $setup.ExitCode
@@ -255,6 +272,7 @@ function Resume-Upgrade {
         $state.status = 'failed'
     } finally {
         try {
+            if ($installationAttempted) { Assert-StartupSafe $state }
             Restore-Startup $state.startup
             Start-PreviousMonitor $state.wasRunning
             Remove-OwnedRunOnce
@@ -298,18 +316,7 @@ function Test-MonitorHealth {
 function Recover-Upgrade {
     $state = Read-State
     if ($state.status -notin @('installing','recovery-required')) { throw 'No interrupted upgrade to recover' }
-    Assert-PlainPath $script:InstallRoot
-    if (@(Get-UpgradeInstallers $state).Count) { throw 'Installer still active; recovery refused' }
-    foreach ($name in @('.gorgona-install-backup','data\.gorgona-install-stop.json','data\.gorgona-install-resume.json')) {
-        if (Test-Path -LiteralPath (Join-Path $script:InstallRoot $name)) {
-            throw 'Installation files need recovery before monitoring can restart'
-        }
-    }
-    foreach ($name in @('runtime\pythonw.exe','scripts\run_service.py','config\gorgona.yaml')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $script:InstallRoot $name) -PathType Leaf)) {
-            throw 'Interrupted installation is incomplete; recovery refused'
-        }
-    }
+    Assert-StartupSafe $state
     Restore-Startup $state.startup
     Remove-OwnedRunOnce
     Start-PreviousMonitor $state.wasRunning

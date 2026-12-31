@@ -24,6 +24,14 @@
   #error Test modes are mutually exclusive
 #endif
 
+#if Int(RcTestMode)
+  #define ShortcutSuffix " RC Test"
+#elif Int(LifecycleTestMode)
+  #define ShortcutSuffix " Release Validation"
+#else
+  #define ShortcutSuffix ""
+#endif
+
 [Setup]
 #if Int(RcTestMode)
 AppId={{A76CDB7F-3A12-40C8-9E0E-864ED4F1A132}
@@ -72,7 +80,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 LicenseFile={#StageDir}\LICENSE
-UninstallDisplayName={#MyAppName} Camera Monitor
+UninstallDisplayName={#MyAppName} Camera Monitor{#ShortcutSuffix}
 UninstallDisplayIcon={app}\desktop\GORGONA Desktop.exe
 ; Recordings/evidence can be large; make the requirement explicit.
 ; Updates temporarily retain the previous binaries while installing a clean tree.
@@ -116,8 +124,8 @@ Name: "{group}\GORGONA Console"; Filename: "{app}\runtime\python.exe"; \
   Parameters: """{app}\scripts\run_console.py"""; WorkingDir: "{app}"
 Name: "{group}\Edit configuration"; Filename: "notepad.exe"; Parameters: """{app}\config\gorgona.yaml"""
 Name: "{group}\Uninstall GORGONA"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\GORGONA Camera Monitor"; Filename: "{app}\desktop\GORGONA Desktop.exe"; Tasks: desktopicon
-Name: "{autodesktop}\GORGONA Dashboard"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-I ""{app}\scripts\run_console.py"" open-dashboard"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\GORGONA Camera Monitor{#ShortcutSuffix}"; Filename: "{app}\desktop\GORGONA Desktop.exe"; Tasks: desktopicon
+Name: "{autodesktop}\GORGONA Dashboard{#ShortcutSuffix}"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-I ""{app}\scripts\run_console.py"" open-dashboard"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 #if Int(RcTestMode)
@@ -149,6 +157,8 @@ var
   BinaryBackupComplete: Boolean;
   Preserved: array[0..11] of Boolean;
   RestartAttempted: Boolean;
+  SavedInventory: array[0..11] of String;
+  Moved: array[0..11] of Boolean;
 
 function BackupPath: String;
 begin
@@ -173,6 +183,64 @@ begin
   end;
 end;
 
+// Include nested files and empty folders. Never follow a junction into user data.
+procedure InventoryEntry(Base, Rel: String; Entries: TStringList);
+var
+  Found: TFindRec;
+  Item: String;
+begin
+  Item := Base + '\' + Rel;
+  if not FindFirst(Item, Found) then RaiseException('Unreadable program path');
+  try
+    if (Found.Attributes and $400) <> 0 then RaiseException('Linked program path');
+  finally
+    FindClose(Found);
+  end;
+  if not DirExists(Item) then begin
+    Entries.Add(GetSHA256OfFile(Item) + ' ' + Rel);
+    Exit;
+  end;
+  Entries.Add('directory ' + Rel);
+  if not FindFirst(Item + '\*', Found) then RaiseException('Unreadable program folder');
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+        InventoryEntry(Base, Rel + '\' + Found.Name, Entries);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function Inventory(Base: String; Index: Integer): String;
+var
+  Entries: TStringList;
+begin
+  Result := '';
+  Entries := TStringList.Create;
+  try
+    try
+      InventoryEntry(Base, ManagedEntry(Index), Entries);
+      Entries.Sort;
+      Result := Entries.Text;
+    except
+      Log('Cannot verify program files: ' + ManagedEntry(Index));
+    end;
+  finally
+    Entries.Free;
+  end;
+end;
+
+function MovedFilesIntact: Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to 11 do
+    if Moved[Index] and (SavedInventory[Index] <> Inventory(BackupPath, Index)) then Exit;
+  Result := True;
+end;
+
 function BackupIntact: Boolean;
 var
   Index: Integer;
@@ -184,7 +252,7 @@ begin
     Saved := BackupPath + '\' + ManagedEntry(Index);
     if Preserved[Index] <> (DirExists(Saved) or FileExists(Saved)) then Exit;
   end;
-  Result := True;
+  Result := MovedFilesIntact;
 end;
 
 function BackupBinaries: Boolean;
@@ -200,10 +268,15 @@ begin
     Source := ExpandConstant('{app}\') + ManagedEntry(Index);
     Destination := BackupPath + '\' + ManagedEntry(Index);
     Preserved[Index] := DirExists(Source) or FileExists(Source);
+    if Preserved[Index] then begin
+      SavedInventory[Index] := Inventory(ExpandConstant('{app}'), Index);
+      if SavedInventory[Index] = '' then Exit;
+    end;
     if Preserved[Index] and not RenameFile(Source, Destination) then begin
       Log('Could not preserve owned binaries: ' + ManagedEntry(Index));
       Exit;
     end;
+    Moved[Index] := Preserved[Index];
   end;
   BinaryBackupComplete := BackupIntact;
   Result := BinaryBackupComplete;
@@ -214,11 +287,13 @@ var
   Index: Integer;
   Source, Destination: String;
 begin
+  Result := False;
+  if not MovedFilesIntact then Exit;
   Result := True;
   for Index := 0 to 11 do begin
     Source := BackupPath + '\' + ManagedEntry(Index);
     Destination := ExpandConstant('{app}\') + ManagedEntry(Index);
-    if DirExists(Source) or FileExists(Source) then begin
+    if Moved[Index] then begin
       if (DirExists(Destination) or FileExists(Destination)) and
          ((not BinaryBackupComplete) or not DelTree(Destination, True, True, True)) then begin
         Result := False;
@@ -226,7 +301,7 @@ begin
       end else if not RenameFile(Source, Destination) then begin
         Result := False;
         Log('Could not restore owned binaries: ' + ManagedEntry(Index));
-      end;
+      end else Moved[Index] := False;
     end;
   end;
   if Result then begin
@@ -267,6 +342,18 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+#if Int(RcTestMode) || Int(LifecycleTestMode)
+  if CompareText(ExpandConstant('{app}'), ExpandConstant('{localappdata}\Programs\' +
+#if Int(RcTestMode)
+      'GORGONA-RC-Test'
+#else
+      'GORGONA-Release-Validation'
+#endif
+      )) <> 0 then begin
+    Result := 'Validation builds require their own installation directory.';
+    Exit;
+  end;
+#endif
   if QuiescedBySetup then begin
     if not BinaryBackupComplete or not BackupIntact then
       Result := 'Preservation failed. Cancel setup and recover the previous installation first.';

@@ -196,8 +196,17 @@ Write-Output 'PASS'
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_installer_failure_restores_startup_and_restarts_previous_monitor(tmp_path: Path) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_installer_failure_only_restarts_intact_monitor(tmp_path: Path, interrupted: bool) -> None:
+    for name in ("runtime/pythonw.exe", "scripts/run_service.py", "config/gorgona.yaml"):
+        path = tmp_path / name
+        path.parent.mkdir()
+        path.touch()
+    if interrupted:
+        (tmp_path / ".gorgona-install-backup").mkdir()
     result = run_ps(tmp_path, r"""
+$script:InstallRoot=$PSScriptRoot
+function Get-UpgradeInstallers($State) { @() }
 $script:StageRoot=Join-Path $PSScriptRoot 'stage'
 New-Item -ItemType Directory -Path $script:StageRoot | Out-Null
 $installerPath=Join-Path $script:StageRoot 'GORGONA-Lifecycle-Test-1.0.5.exe'
@@ -225,7 +234,12 @@ function Start-Process {
 }
 Save-State $state
 try { Resume-Upgrade; throw 'Expected failure' } catch {
-    if ($_.Exception.Message -notlike 'Installer failed with exit code 7*') { throw }
+    if ($_.Exception.Message -notlike '*Installer failed with exit code 7*') { throw }
+}
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.gorgona-install-backup')) {
+    if ($script:restores -or $script:removes -or $script:starts) { throw 'Unsafe startup' }
+    if ((Read-State).status -ne 'recovery-required') { throw 'Missing recovery state' }
+    exit 0
 }
 if ($script:restores -ne 1 -or $script:removes -ne 1 -or $script:starts -ne 1) {
     throw 'Failed-install recovery incomplete'
@@ -258,6 +272,10 @@ if (Test-DashboardFirewallRule $rule test.exe @(8843,10001) Any) { throw 'Wider 
 
 
 def test_unhealthy_upgrade_can_be_recovered_without_reinstalling(tmp_path: Path) -> None:
+    for name in ("runtime/pythonw.exe", "scripts/run_service.py", "config/gorgona.yaml"):
+        path = tmp_path / name
+        path.parent.mkdir()
+        path.touch()
     result = run_ps(tmp_path, r"""
 $script:StageRoot = $PSScriptRoot
 $script:InstallRoot = $PSScriptRoot
@@ -283,7 +301,6 @@ try { Resume-Upgrade; throw 'Expected refusal' }
 catch { if ($_.Exception.Message -notlike 'Installed, but startup*') { throw } }
 if ($script:state.status -ne 'recovery-required') { throw 'Cannot resume failed readiness' }
 function Test-MonitorHealth { $true }
-function Test-Path($LiteralPath, $PathType) { $PathType -eq 'Leaf' }
 function Start-Process { throw 'Installer should never be relaunched' }
 Recover-Upgrade
 if ($script:state.status -ne 'startup-restored') { throw 'Recovery failed' }

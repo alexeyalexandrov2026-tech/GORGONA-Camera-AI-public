@@ -18,6 +18,17 @@ try {
     commit: 'development', electron: process.versions.electron };
 }
 
+// Separate the validation profile, cookies and singleton before Electron takes its lock.
+if (app.isPackaged) {
+  const folder = path.basename(path.resolve(process.resourcesPath, '..', '..')).toLowerCase();
+  if (['gorgona-rc-test', 'gorgona-release-validation'].includes(folder)) {
+    const profile = path.join(app.getPath('appData'), folder);
+    require('node:fs').mkdirSync(profile, { recursive: true });
+    app.setPath('userData', profile);
+    app.setPath('sessionData', profile);
+  }
+}
+
 let serviceOrigin = 'http://127.0.0.1:8765';
 // Development-only override lets the offline screen be exercised without
 // interrupting the installed monitor or changing its configured port.

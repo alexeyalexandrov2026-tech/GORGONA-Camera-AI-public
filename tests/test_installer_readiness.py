@@ -75,6 +75,12 @@ def test_partial_backup_is_not_success_even_without_runtime():
     assert "if not BinaryBackupComplete or not BackupIntact" in prepare
     check = script.split("function BackupIntact")[1].split("function BackupBinaries")[0]
     assert "Preserved[Index] <>" in check
+    assert "Result := MovedFilesIntact" in check
+    assert "GetSHA256OfFile(Item)" in script
+    assert "SavedInventory[Index] <> Inventory(BackupPath, Index)" in script
+    restore = script.split("function RestoreBinaries")[1].split("function RunLifecycle")[0]
+    assert restore.index("if not MovedFilesIntact") < restore.index("DelTree(Destination")
+    assert prepare.index("Validation builds require") < prepare.index("RunLifecycle('prepare')")
     assert "BinaryBackupComplete := BackupIntact" in script
     assert "BinaryBackupComplete and not BackupIntact" in script
     assert "if BinaryBackupCreated and not RestoreBinaries" in prepare

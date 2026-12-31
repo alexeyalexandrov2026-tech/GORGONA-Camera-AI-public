@@ -2,7 +2,8 @@ param([string]$Root, [string]$BinaryRoot, [switch]$SkipCompile,
       [switch]$RcTestMode, [switch]$LifecycleTestMode, [string]$Version, [string]$OutputDir,
       [Parameter(Mandatory=$true)][string]$Inventory,
       [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InventorySha256,
-      [switch]$InnoLicenseConfirmed, [string]$SignerThumbprint, [string]$TimestampUrl)
+      [switch]$InnoLicenseConfirmed, [string]$SignerThumbprint, [string]$TimestampUrl,
+      [string]$BuildPython)
 $ErrorActionPreference = 'Stop'
 if ($RcTestMode -and $LifecycleTestMode) { throw 'Test modes are mutually exclusive' }
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
@@ -62,7 +63,16 @@ if ($expectedExe -ne $packageInfo.executable_sha256 -or $expectedAsar -ne $packa
     throw 'Desktop package differs from its tested manifest'
 }
 # Verify every input before executing even the supplied Python interpreter.
-& py -3.12 -I -B (Join-Path $Root 'scripts\stage_release.py') $Root $BinaryRoot $desktopPackage $stage $Inventory $InventorySha256 $head $Version
+$interpreter = 'py'
+$pythonFlags = @('-3.12', '-I', '-B')
+if ($BuildPython) {
+    $interpreter = (Resolve-Path -LiteralPath $BuildPython).Path
+    if ([IO.Path]::GetExtension($interpreter) -ine '.exe') { throw 'Expected a Python executable' }
+    $pythonFlags = @('-I', '-B')
+    & $interpreter @pythonFlags -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))"
+    if ($LASTEXITCODE -ne 0) { throw 'Select a trusted CPython 3.12 build interpreter' }
+}
+& $interpreter @pythonFlags (Join-Path $Root 'scripts\stage_release.py') $Root $BinaryRoot $desktopPackage $stage $Inventory $InventorySha256 $head $Version
 if ($LASTEXITCODE -ne 0) { throw 'Release inventory verification failed' }
 if ($production) { Assert-ReleaseSignature (Join-Path $stage 'desktop\GORGONA Desktop.exe') }
 & (Join-Path $stage 'runtime\python.exe') -I -B (Join-Path $Root 'scripts\check_release_runtime.py') $stage

@@ -46,7 +46,7 @@ A checkout excludes ONNX weights and `models/sprites/person.png` and `car.png`. 
 
 ## Building a Windows package
 
-Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12`, Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. Production signing requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
+Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12` (or pass `-BuildPython` with the absolute path to a separate, trusted CPython 3.12 executable), Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. Production signing requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
 
 Review a standalone UTF-8 inventory JSON. Its fields are `schema_version` (1), `version`, `commit` and `files`. Each key in `files` is the exact slash-separated installation path under `runtime/`, `models/`, `third_party/` or `desktop/`. Each value must specify `size` in bytes, lowercase `sha256`, `license` and `source`. Verify the inventory digest through an independent approval channel. Include all DLLs, launchers, licenses and the signed Desktop files. Match the model registry by size, digest, stage and license. Registry schema 1 requires unique IDs and documented roles, approvers and evaluations. The configured YOLOv8n and YOLO11s detectors must be active with role `detector`, and YOLO11s batch must be active with role `detector-batch`. The release runtime must match `requirements-runtime.lock` exactly, including any bundled pip. With today's lock, exclude pip from the release interpreter. A missing or extra file stops staging.
 
@@ -73,3 +73,17 @@ During an authorized transfer, exit 3 means the batch limit was reached. Repeat 
 After completing the import, replace `--execute` with `--verify-only` and keep the same paths and filter. Run through all batches until exit 0. This mode checks the receipt and remote metadata, then streams each eligible file back and compares it byte for byte with the frozen source. It has a separate local cursor, performs no uploads and leaves source files intact. It requires the existing receipt database and may refresh the OAuth token. Keep both the token and database outside the legacy tree. If verification fails, retain the source, investigate the failed transfer and restart verification with `--restart-pass` after correcting the problem.
 
 The tool only covers legacy files absent from the local events tree. Check local duplicates, filters and excluded files separately before making any retention decision.
+
+### Windows validation and interrupted upgrades
+
+Use a disposable Windows account on a dedicated test machine. RC and lifecycle builds
+require their own default directory under the current user's local Programs folder.
+They have separate Desktop shortcuts and Electron profiles. The lifecycle build
+still exercises real Windows startup integration. Keep it off a production machine.
+
+Setup compares the original nested program files, including SHA-256 digests, with
+the preserved directory before restart and rollback. If verification fails, retain
+the entire installation, backup and setup log. Do not start monitoring or delete
+the backup until recovery has been verified. The historical 1.0.5 cold upgrade
+helper also blocks automatic restart while setup is active, recovery markers
+remain or required files are missing. Its pinned installer cannot deploy 1.1.0.
