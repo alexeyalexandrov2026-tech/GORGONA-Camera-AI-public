@@ -20,7 +20,11 @@ def build_source(cam: CameraConfig, root: Path | None = None) -> CameraSource:
     kind = cam.kind
     if kind == "hd_vendor":
         return HdVendorSource(cam)
-    if kind in ("rtsp", "mjpeg", "file"):
+    if kind == "usb":
+        from .usb import UsbSource
+
+        return UsbSource(cam)
+    if kind in ("rtsp", "mjpeg", "file", "rtmp", "srt"):
         return FfmpegNetworkSource(cam)
     if kind == "snapshot":
         return SnapshotSource(cam)

@@ -8,9 +8,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
-import re
+import time
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 import requests
@@ -57,30 +58,65 @@ class OnvifSource(CameraSource):
     def _resolve_rtsp(self) -> str:
         user = self._cam.username.get_secret_value() if self._cam.username else ""
         pwd = self._cam.password.get_secret_value() if self._cam.password else ""
-        body = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
-            f"{_ws_security(user, pwd)}"
-            "<s:Body><GetStreamUri xmlns='http://www.onvif.org/ver10/media/wsdl'>"
-            "<StreamSetup><Stream xmlns='http://www.onvif.org/ver10/schema'>RTP-Unicast</Stream>"
-            "<Transport xmlns='http://www.onvif.org/ver10/schema'><Protocol>RTSP</Protocol>"
-            "</Transport></StreamSetup><ProfileToken>Profile_1</ProfileToken>"
-            "</GetStreamUri></s:Body></s:Envelope>"
-        )
+        deadline = time.monotonic() + self._cam.connect_timeout_s
+
+        def request(path: str, operation: str) -> ElementTree.Element:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout()
+            envelope = (
+                '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+                f"{_ws_security(user, pwd)}<s:Body>{operation}</s:Body></s:Envelope>"
+            )
+            response = requests.post(
+                f"http://{self._cam.host}:{self._cam.http_port}{path}",
+                data=envelope.encode(), timeout=min(remaining, 3.0), allow_redirects=False,
+                headers={"Content-Type": "application/soap+xml; charset=utf-8"},
+                stream=True,
+            )
+            with response:
+                if response.status_code >= 300:
+                    raise ValueError("ONVIF service unavailable")
+                raw = bytearray()
+                for chunk in response.iter_content(16384):
+                    raw.extend(chunk)
+                    if len(raw) > 1048576 or time.monotonic() > deadline:
+                        raise ValueError("ONVIF response limit")
+            text = raw.decode("utf-8-sig")
+            if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+                raise ValueError("unexpected XML declaration")
+            return ElementTree.fromstring(text)
+
+        media = "http://www.onvif.org/ver10/media/wsdl"
+        errors = (requests.RequestException, ValueError, ElementTree.ParseError)
         for path in _MEDIA_PATHS:
-            url = f"http://{self._cam.host}:{self._cam.http_port}{path}"
+            tokens: list[str] = []
             try:
-                r = requests.post(
-                    url,
-                    data=body,
-                    timeout=self._cam.connect_timeout_s,
-                    headers={"Content-Type": "application/soap+xml; charset=utf-8"},
-                )
-                m = re.search(r"<.*?Uri>(rtsp://[^<]+)</", r.text)
-                if m:
-                    return m.group(1)
-            except requests.RequestException:
-                continue
+                profiles = request(path, f'<GetProfiles xmlns="{media}"/>')
+                tokens = [node.attrib["token"] for node in profiles.iter()
+                          if node.tag.split("}")[-1] == "Profiles" and node.get("token")]
+            except errors:
+                pass  # Older devices implement only GetStreamUri.
+            for token in tokens[:16] or ["Profile_1"]:
+                try:
+                    result = request(path, (
+                        f'<GetStreamUri xmlns="{media}"><StreamSetup>'
+                        '<Stream xmlns="http://www.onvif.org/ver10/schema">RTP-Unicast</Stream>'
+                        '<Transport xmlns="http://www.onvif.org/ver10/schema">'
+                        '<Protocol>RTSP</Protocol></Transport></StreamSetup>'
+                        f'<ProfileToken>{escape(token)}</ProfileToken></GetStreamUri>'
+                    ))
+                    for node in result.iter():
+                        if node.tag.split("}")[-1] != "Uri" or not node.text:
+                            continue
+                        uri = node.text.strip()
+                        parts = urlsplit(uri)
+                        if (uri.startswith("rtsp://")
+                                and parts.hostname == (self._cam.host or "").lower()
+                                and chr(92) not in uri and not any(c.isspace() for c in uri)):
+                            return uri
+                except errors:
+                    continue
         raise CameraConnectError(f"ONVIF GetStreamUri failed for {self.camera_id}")
 
     def open(self) -> None:

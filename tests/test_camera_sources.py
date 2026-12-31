@@ -336,20 +336,18 @@ def test_the_stream_address_is_asked_for_on_each_known_path(
 ) -> None:
     asked: list[str] = []
 
-    class _Answer:
-        def __init__(self, text: str) -> None:
-            self.text = text
-
-    def post(url: str, **kwargs: Any) -> _Answer:
+    def post(url: str, **kwargs: Any) -> requests.Response:
         asked.append(url)
         if url.endswith("/onvif/Media"):
-            return _Answer("<tt:Uri>rtsp://10.0.0.5/live</tt:Uri>")
+            assert b"Profile_1" in kwargs["data"] or b"GetProfiles" in kwargs["data"]
+            return _soap_reply('<tt:Uri xmlns:tt="urn:tt">rtsp://10.0.0.5/live</tt:Uri>')
         raise requests.ConnectionError("no")
 
     monkeypatch.setattr(onvif_mod.requests, "post", post)
     source = OnvifSource(cam(kind="onvif"))
     assert source._resolve_rtsp() == "rtsp://10.0.0.5/live"
-    assert asked == ["http://10.0.0.5:80/onvif/media_service", "http://10.0.0.5:80/onvif/Media"]
+    assert asked == ["http://10.0.0.5:80/onvif/media_service"] * 2 + [
+        "http://10.0.0.5:80/onvif/Media"] * 2
 
 
 def test_no_answer_on_any_path_is_a_connection_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -422,3 +420,63 @@ def test_decoder_shutdown_waits_for_readers_before_closing_pipes() -> None:
     decoder.stop()
     assert events == ["terminate", "exit", "frames", "errors", "stdout", "stderr"]
     assert not decoder.alive
+
+
+@pytest.mark.parametrize("kind,url", [
+    ("rtmp", "rtmps://{host}:443/live/input"), ("srt", "srt://{host}:9000?mode=caller")
+])
+def test_gateway_streams(kind: str, url: str) -> None:
+    assert FfmpegNetworkSource(cam(kind=kind, url=url))._input_url() == url
+    for bad in ("file:///local", "rtmp://other/live", "srt://{host}:9000?mode=listener"):
+        with pytest.raises(ValueError):
+            cam(kind=kind, url=bad)
+
+
+def test_usb_capture_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    released = []
+
+    class Capture:
+        def __init__(self, index: int, backend: int) -> None:
+            assert index == 2
+
+        def isOpened(self) -> bool:
+            return True
+
+        def read(self) -> tuple[bool, Any]:
+            return True, np.zeros((12, 16, 3), dtype=np.uint8)
+
+        def release(self) -> None:
+            released.append(True)
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    source = build_source(cam(kind="usb", channel=2))
+    source.open()
+    frame = source.read()
+    assert frame is not None and frame.seq == 1 and source.info.width == 16
+    source.close()
+    source.close()
+    assert released == [True]
+
+
+def _soap_reply(body: str) -> requests.Response:
+    reply = requests.Response()
+    reply.status_code = 200
+    reply._content = body.encode()
+    reply._content_consumed = True
+    return reply
+
+
+def test_onvif_profiles_and_camera_origin(monkeypatch: pytest.MonkeyPatch) -> None:
+    def post(url: str, **kwargs: Any) -> requests.Response:
+        assert not kwargs["allow_redirects"]
+        if b"GetProfiles" in kwargs["data"]:
+            return _soap_reply('<Profiles token="vendor_02"/>')
+        assert b"vendor_02" in kwargs["data"]
+        return _soap_reply("<Uri>" + uri + "</Uri>")
+
+    monkeypatch.setattr(onvif_mod.requests, "post", post)
+    uri = "rtsp://10.0.0.5/live?a=1&amp;b=2"
+    assert OnvifSource(cam(kind="onvif"))._resolve_rtsp().endswith("?a=1&b=2")
+    uri = "rtsp://other.invalid/live"
+    with pytest.raises(CameraConnectError):
+        OnvifSource(cam(kind="onvif"))._resolve_rtsp()

@@ -98,20 +98,51 @@ async function refreshCameras(){
 }
 async function busy(button,action){button.disabled=true;try{await action();}catch(error){message("camera-message",error.message,true);}finally{button.disabled=false;}}
 let editingCamera=null;
+function cameraFields(){
+  const kind=$("cam-kind").value,nvr=kind==="hd_vendor",usb=kind==="usb";
+  const relay=kind==="rtmp"||kind==="srt";
+  const visible={host:!usb,username:!usb&&!relay,password:!usb&&!relay,
+    channel:nvr||usb,stream:nvr,control_port:nvr,stream_port:nvr,
+    http_port:kind==="onvif",transport:kind==="rtsp"||kind==="onvif",
+    url:relay||["rtsp","mjpeg","snapshot"].includes(kind)};
+  for(const [field,show] of Object.entries(visible)){
+    const input=$("cam-"+field);
+    input.disabled=!show;
+    input.closest("label").style.display=show?"":"none";
+  }
+  $("discover-count").closest("label").style.display=nvr?"":"none";
+  $("camera-discover").style.display=nvr?"":"none";
+  $("cam-url").required=(relay||kind==="mjpeg")&&editingCamera?.kind!==kind;
+  $("cam-url").placeholder=({rtmp:"rtmps://{host}:443/live/name",srt:"srt://{host}:9000",
+    mjpeg:"http://{host}/video.mjpg",snapshot:"http://{host}/snapshot.jpg"})[kind]||
+    "rtsp://{user}:{password}@{host}:554/stream";
+  $("cam-hint").textContent=({
+    usb:"Channel 1 is the first local video device. Close apps using it before testing.",
+    onvif:"Enable ONVIF Media on the camera. If it returns a different host, use RTSP directly.",
+    rtsp:"Use the camera’s stream path. Try TCP first, then UDP if needed.",
+    rtmp:"Enter a playback URL on your gateway. Do not enter a publishing key.",
+    srt:"Connect to a trusted local SRT listener. No passwords or query options.",
+  })[kind]||"Test video before saving.";
+}
+$("cam-kind").onchange=()=>{$("cam-url").value="";$("discovery-list").replaceChildren();cameraFields();};
 function editCamera(camera=null){
   editingCamera=camera;$("camera-form").reset();$("camera-dialog-title").textContent=camera?"Camera settings":"Add camera";
-  const defaults={id:`camera_${Date.now().toString(36)}`,name:"New camera",host:"",kind:"hd_vendor",channel:0,stream:"sub",control_port:6001,stream_port:6002,target_fps:8,url:"",...camera};
-  for(const key of ["id","name","host","kind","stream","control_port","stream_port","target_fps","url"]){$("cam-"+key).value=defaults[key]??"";}
+  const defaults={id:`camera_${Date.now().toString(36)}`,name:"New camera",host:"",kind:"hd_vendor",channel:0,stream:"sub",control_port:6001,stream_port:6002,target_fps:8,url:"",http_port:80,transport:"tcp",...camera};
+  for(const key of ["id","name","host","kind","stream","control_port","stream_port","target_fps","url","http_port","transport"]){$("cam-"+key).value=defaults[key]??"";}
   $("cam-channel").value=defaults.channel+1;$("cam-id").readOnly=Boolean(camera);
   $("cam-password").placeholder=camera?.has_credentials?"Leave empty to keep it":"Device password";
-  message("form-message","");$("discovery-list").replaceChildren();$("camera-dialog").showModal();
+  message("form-message","");$("discovery-list").replaceChildren();cameraFields();$("camera-dialog").showModal();
 }
 function cameraSpec(){
-  const data={};for(const key of ["id","name","host","kind","stream"]){data[key]=$("cam-"+key).value.trim();}
-  for(const key of ["control_port","stream_port","target_fps"]){data[key]=Number($("cam-"+key).value);}
-  data.channel=Number($("cam-channel").value)-1;
-  if($("cam-url").value.trim())data.url=$("cam-url").value.trim();
-  for(const key of ["username","password"]){if($("cam-"+key).value)data[key]=$("cam-"+key).value;}
+  const data={};
+  for(const key of ["id","name","host","kind","stream","transport","url","username","password"]){
+    const input=$("cam-"+key);
+    if(!input.disabled&&input.value)data[key]=key==="password"?input.value:input.value.trim();
+  }
+  for(const key of ["control_port","stream_port","target_fps","http_port","channel"]){
+    const input=$("cam-"+key);
+    if(!input.disabled)data[key]=Number(input.value)-(key==="channel"?1:0);
+  }
   return data;
 }
 $("camera-form").onsubmit=async event=>{
@@ -452,6 +483,16 @@ function urlBase64ToUint8Array(base64String){
   return out;
 }
 
+function pushKeyMatches(sub,key){
+  const saved=sub?.options?.applicationServerKey;
+  if(!saved)return false;
+  const bytes=new Uint8Array(saved);
+  return key.length===bytes.length && bytes.every((value,index)=>key[index]===value);
+}
+async function currentPushKey(){
+  const vapidResp=await dashboardRequest("/api/push/vapid-key");
+  return urlBase64ToUint8Array(vapidResp.publicKey);
+}
 async function initPush(){
   const statusEl=$("push-status");
   const enableBtn=$("push-enable");
@@ -488,15 +529,22 @@ async function initPush(){
     return;
   }
 
+  let key,reg,sub;
   try{
     // Older builds registered the worker under /static/; replace those so one worker,
     // scoped to the whole dashboard, handles the notifications.
     for(const old of await navigator.serviceWorker.getRegistrations()){
       if(old.scope.includes("/static/"))await old.unregister();
     }
-    const reg=await navigator.serviceWorker.register("/sw.js",{scope:"/"});
-    const sub=await reg.pushManager.getSubscription();
-    if(sub){
+    await navigator.serviceWorker.register("/sw.js",{scope:"/"});
+    reg=await navigator.serviceWorker.ready;
+    key=await currentPushKey();
+    sub=await reg.pushManager.getSubscription();
+    if(sub&&!pushKeyMatches(sub,key)){
+      statusEl.textContent="The gateway key changed. Enable notifications again on this phone.";
+      enableBtn.disabled=false;
+      disableBtn.disabled=false;
+    }else if(sub){
       try{
         await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());
         statusEl.textContent="Notifications enabled.";
@@ -517,13 +565,16 @@ async function initPush(){
   enableBtn.onclick=async()=>{
     enableBtn.disabled=true;
     try{
-      const vapidResp=await dashboardRequest("/api/push/vapid-key");
-      const key=urlBase64ToUint8Array(vapidResp.publicKey);
-      const reg=await navigator.serviceWorker.ready;
-      const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      if(sub&&!pushKeyMatches(sub,key)){
+        if(!await sub.unsubscribe())throw new Error("Unable to remove old subscription.");
+        const oldEndpoint=sub.endpoint;
+        sub=null;
+        await dashboardRequest("/api/push/unsubscribe","POST",{endpoint:oldEndpoint});
+      }
+      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
       await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());
       statusEl.textContent="Notifications enabled.";
-      message("push-message","Push notifications enabled. You will be alerted about detected events.");
+      message("push-message","Phone registered. Check delivery with a test alert.");
       disableBtn.disabled=false;
     }catch(e){
       if(e.name==="NotAllowedError"){
@@ -568,12 +619,12 @@ async function pushNudge(){
   if(!("serviceWorker" in navigator)||!("PushManager" in window)){
     if(appleMobile&&!installed)text="To get notifications, add GORGONA to the Home Screen.";
   }else if(location.protocol!=="https:"){
-    text="Notifications can be enabled when GORGONA is opened over the Internet — on mobile Internet, not the home Wi-Fi.";
+    text="Open the trusted HTTPS address of your gateway to enable notifications.";
   }else{
     try{
       const reg=await navigator.serviceWorker.getRegistration("/");
       const sub=reg?await reg.pushManager.getSubscription():null;
-      if(sub){await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());return;}
+      if(sub&&pushKeyMatches(sub,await currentPushKey())){await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());return;}
     }catch(_){}
     text="🔔 Notifications are off on this phone — you will not hear about events.";
   }

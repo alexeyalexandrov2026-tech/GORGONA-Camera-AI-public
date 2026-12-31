@@ -244,3 +244,27 @@ def test_push_refusal_and_storage_failure_are_visible(notifier, monkeypatch):
     with pytest.raises(OSError):
         notifier.remove_subscription("https://fcm.googleapis.com/1")
     assert len(notifier.delivery_targets()) == 1
+
+
+def test_revoked_device_cannot_receive_queued_push(notifier: WebPushNotifier) -> None:
+    phone = sub("https://fcm.googleapis.com/phone")
+    phone["guest_id"] = "device"
+    tokens = notifier.subs_file.with_name("guest_tokens.json")
+    tokens.write_text('[{"token_id":"device","expires":0}]', "utf-8")
+    assert notifier.add_subscription(phone)
+    assert notifier.enabled()
+    tokens.write_text("[]", "utf-8")
+    assert not notifier.enabled()
+    with pytest.raises(ValueError):
+        notifier.add_subscription({"endpoint": phone["endpoint"]})
+
+
+def test_mismatched_vapid_keys_preserve_previous_file(notifier: WebPushNotifier) -> None:
+    path = notifier.vapid_file
+    keys = json.loads(path.read_text("utf-8"))
+    keys["public_key"] = "wrong"
+    path.write_text(json.dumps(keys), "utf-8")
+    fresh = WebPushNotifier(path.parent)
+    assert fresh.vapid_public_key != notifier.vapid_public_key
+    saved = next(path.parent.glob("vapid.invalid-*"))
+    assert json.loads(saved.read_text("utf-8")) == keys

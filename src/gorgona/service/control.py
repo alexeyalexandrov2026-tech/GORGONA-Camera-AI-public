@@ -186,6 +186,11 @@ class CameraController:
             password = patch.pop("password", None)
 
             merged = current.model_dump(mode="json")
+            if (patch.get("kind", current.kind) != current.kind
+                    or patch.get("host", current.host) != current.host):
+                merged["url"] = None
+                if (current.username or current.password) and not (username and password):
+                    raise ConfigError("Re-enter credentials or use a new camera ID")
             merged.update(patch)
             merged["id"] = camera_id  # renaming would orphan the event history and the credentials
 
@@ -210,7 +215,7 @@ class CameraController:
     def test(self, spec: dict[str, Any], username: str | None, password: str | None) -> ProbeResult:
         """Try a login (and one video frame) without persisting anything."""
         host = str(spec.get("host") or "").strip()
-        if not host:
+        if not host and spec.get('kind') != 'usb':
             return ProbeResult(False, "host is required")
         camera_id = str(spec.get("id") or "")
         for saved in self._cfg.cameras:

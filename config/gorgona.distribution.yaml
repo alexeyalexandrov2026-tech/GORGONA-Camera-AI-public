@@ -20,6 +20,7 @@ events:
 motion:
   sensitivity: high
 alerts:
+  enabled: true
   min_confidence: 0.30
 storage:
   data_dir: data

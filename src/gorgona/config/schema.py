@@ -29,7 +29,10 @@ from pydantic import (
 from ..cloud.config import CloudSyncConfig
 from .tunnel import TunnelConfig
 
-CameraKind = Literal["hd_vendor", "rtsp", "mjpeg", "snapshot", "onvif", "synthetic", "file"]
+CameraKind = Literal[
+    "hd_vendor", "rtsp", "mjpeg", "snapshot", "onvif", "usb", "rtmp", "srt", "synthetic",
+    "file",
+]
 Sensitivity = Literal["low", "medium", "high"]
 # What a place is to the house, from the street to the pool: how much someone there matters.
 Role = Literal["street", "perimeter", "entry", "private"]
@@ -124,8 +127,19 @@ class CameraConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check_source(self) -> CameraConfig:
-        if self.kind in ("hd_vendor", "rtsp", "mjpeg", "snapshot", "onvif") and not self.host:
+        network = ("hd_vendor", "rtsp", "mjpeg", "snapshot", "onvif", "rtmp", "srt")
+        if self.kind in network and not self.host:
             raise ValueError(f"camera '{self.id}': kind '{self.kind}' requires 'host'")
+        if self.kind in ("rtmp", "srt"):
+            parsed = urlsplit((self.url or "").replace("{host}", self.host or ""))
+            schemes = ("rtmp", "rtmps") if self.kind == "rtmp" else ("srt",)
+            if (parsed.scheme not in schemes or not parsed.hostname or parsed.fragment
+                    or parsed.hostname != (self.host or "").lower() or parsed.username is not None):
+                raise ValueError("Use the configured stream host without embedded credentials")
+            if self.kind == "srt" and (not parsed.port or parsed.query not in ("", "mode=caller")):
+                raise ValueError("SRT requires an explicit port and caller mode")
+            if self.kind == "rtmp" and (parsed.query or not parsed.path.strip("/")):
+                raise ValueError("Specify a stream path without query secrets")
         if self.kind == "mjpeg" and (not self.url or not self.url.strip()):
             raise ValueError(f"camera '{self.id}': kind 'mjpeg' requires 'url'")
         if self.kind == "file" and not self.url:

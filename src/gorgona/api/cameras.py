@@ -18,7 +18,7 @@ the event loop that is also serving MJPEG and SSE.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -56,6 +56,7 @@ class CameraSpec(BaseModel):
     stream_port: int | None = Field(default=None, ge=1, le=65535)
     http_port: int | None = Field(default=None, ge=1, le=65535)
     channel: int | None = Field(default=None, ge=0, le=31)
+    transport: Literal["tcp", "udp"] | None = None
     stream: str | None = None
     url: str | None = None
     target_fps: float | None = Field(default=None, gt=0, le=60)

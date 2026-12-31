@@ -276,13 +276,16 @@ def create_app(state: ApiState) -> FastAPI:
 
     @app.post("/api/push/subscribe")
     async def push_subscribe(request: Request) -> JSONResponse:
-        auth.require_write(request, allow_guest=True)
+        device_id = auth.require_write(request, allow_guest=True)
         wp = _get_webpush()
         body = await request.json()
         if not isinstance(body, dict) or not body.get("endpoint"):
             raise HTTPException(400, "missing endpoint")
         try:
-            if wp.add_subscription(body) is False:
+            subscription = {"endpoint": body["endpoint"], "keys": body.get("keys")}
+            if device_id:
+                subscription["guest_id"] = device_id
+            if wp.add_subscription(subscription) is False:
                 raise HTTPException(503, "push unavailable or subscription limit reached")
         except OSError:
             raise HTTPException(503, "could not save subscription") from None

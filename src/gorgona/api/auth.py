@@ -403,7 +403,7 @@ class DashboardAuth:
             return
         raise HTTPException(401, "unauthorized")
 
-    def require_write(self, request: Request, *, allow_guest: bool = False) -> None:
+    def require_write(self, request: Request, *, allow_guest: bool = False) -> str | None:
         """Guard a state-changing request.
 
         ``allow_guest`` is for actions that only affect the caller's own device - subscribing
@@ -424,3 +424,4 @@ class DashboardAuth:
             expected = self.token
         if not _ct_eq(supplied, expected):
             raise HTTPException(401, "unauthorized")
+        return session.guest_id if session else None

@@ -21,6 +21,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -49,7 +50,8 @@ PUSH_TTL_S = 12 * 3600
 MAX_SUBSCRIPTIONS = 100
 # RFC 8292 requires the claim to be a mailto: or https: URI, and push services reject
 # unroutable ones. Overridable for operators who want bounce reports to reach them.
-VAPID_CONTACT = os.environ.get("GORGONA_VAPID_CONTACT", "mailto:gorgona@example.invalid")
+PROJECT_CONTACT = "https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public"
+VAPID_CONTACT = os.environ.get("GORGONA_VAPID_CONTACT") or PROJECT_CONTACT
 
 
 def push_headers(payload: AlertPayload) -> dict[str, str]:
@@ -120,11 +122,28 @@ class WebPushNotifier(Notifier):
         if self.vapid_file.exists():
             try:
                 keys = json.loads(self.vapid_file.read_text("utf-8"))
+                private = serialization.load_pem_private_key(
+                    keys["private_key"].encode("ascii"), password=None
+                )
+                if not isinstance(private, ec.EllipticCurvePrivateKey) or not isinstance(
+                    private.curve, ec.SECP256R1
+                ):
+                    raise ValueError("invalid signing key")
+                point = private.public_key().public_bytes(
+                    serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+                )
+                if base64.urlsafe_b64encode(point).decode().rstrip("=") != keys["public_key"]:
+                    raise ValueError("VAPID key mismatch")
                 self.vapid_private_key = keys["private_key"]
                 self.vapid_public_key = keys["public_key"]
                 return
-            except (OSError, ValueError, KeyError) as exc:
-                log.error("unreadable VAPID key file (%s); generating a new pair", exc)
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                log.error("invalid VAPID key file (%s); preserving original", type(exc).__name__)
+                self.vapid_file.rename(self.vapid_file.with_suffix(f".invalid-{time.time_ns()}"))
+            except OSError:
+                self._enabled = False
+                log.error("Cannot read VAPID keys. Check file permissions.")
+                return
 
         private_key = ec.generate_private_key(ec.SECP256R1())
         numbers = private_key.public_key().public_numbers()
@@ -155,13 +174,24 @@ class WebPushNotifier(Notifier):
                 self.vapid_file.chmod(0o600)
 
     # -- subscriptions -------------------------------------------------------------------
+    def _authorized(self, sub: dict[str, Any]) -> bool:
+        if "guest_id" not in sub:
+            return True  # Owner and legacy subscriptions.
+        try:
+            devices = json.loads(self.subs_file.with_name("guest_tokens.json").read_text("utf-8"))
+            return any(isinstance(d, dict) and d.get("token_id") == sub["guest_id"]
+                       and (d.get("expires") == 0 or float(d["expires"]) > time.time())
+                       for d in devices)
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+
     def _reload_subs(self, *, strict: bool = False) -> None:
         with _SUBSCRIPTIONS_LOCK:
             try:
                 loaded = json.loads(self.subs_file.read_text("utf-8"))
                 if not isinstance(loaded, list) or not all(isinstance(s, dict) for s in loaded):
                     raise ValueError("invalid subscriptions")
-                self.subscriptions = loaded
+                self.subscriptions = [s for s in loaded if self._authorized(s)]
             except FileNotFoundError:
                 self.subscriptions = []
             except (OSError, ValueError) as exc:
@@ -185,6 +215,11 @@ class WebPushNotifier(Notifier):
         endpoint = sub.get("endpoint")
         if not self._enabled or not endpoint:
             return False
+        keys = sub.get("keys")
+        if not isinstance(keys, dict) or not all(
+            isinstance(keys.get(k), str) and keys[k].strip() for k in ("auth", "p256dh")
+        ):
+            raise ValueError("missing subscription keys")
         if not valid_push_endpoint(endpoint):
             raise ValueError('unsupported push destination')
         with _SUBSCRIPTIONS_LOCK:
@@ -251,6 +286,10 @@ class WebPushNotifier(Notifier):
         from py_vapid import Vapid
 
         signing_key = Vapid.from_pem(self.vapid_private_key.encode('utf-8'))
+        # py-vapid 1.9.6 only accepts bare origins. RFC 8292 section 2.1 permits a
+        # contact URI with a path. Handle only this exact fixed URI on this instance.
+        if VAPID_CONTACT == PROJECT_CONTACT:
+            signing_key.conf = {**signing_key.conf, "no-strict": True}
         data = json.dumps({'title': payload.title, 'body': payload.body,
                            'event_id': payload.event.event_id,
                            'camera_id': payload.event.camera_id})

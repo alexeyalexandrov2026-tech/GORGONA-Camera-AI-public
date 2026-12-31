@@ -46,7 +46,7 @@ class FfmpegNetworkSource(CameraSource):
     def _input_url(self) -> str:
         if self._cam.kind == "rtsp":
             return _rtsp_url(self._cam)
-        if self._cam.kind in ("mjpeg", "file"):
+        if self._cam.kind in ("mjpeg", "file", "rtmp", "srt"):
             if not self._cam.url:
                 raise CameraConnectError(f"camera '{self.camera_id}': '{self._cam.kind}' needs url")
             return self._cam.url

@@ -107,6 +107,7 @@ def stage_source(archive: Path, stage: Path) -> None:
                 shutil.copyfileobj(inp, out)
     (stage / "config/.env.example").write_text(
         "# Optional dashboard credentials\nCAMERA_USERNAME=\nCAMERA_PASSWORD=\n"
+        "# GORGONA_VAPID_CONTACT=mailto:operator@example.org\n"
         "GORGONA_DASHBOARD_TOKEN=\n", encoding="utf-8")
 
 
