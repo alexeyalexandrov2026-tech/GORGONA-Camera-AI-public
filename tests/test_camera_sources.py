@@ -191,13 +191,15 @@ def test_an_rtsp_url_is_built_from_host_and_credentials() -> None:
     assert _rtsp_url(cam()) == "rtsp://10.0.0.5:554/"
     with_login = cam(username=SecretStr("test-operator"), password=SecretStr("pw"))
     assert _rtsp_url(with_login) == "rtsp://test-operator:pw@10.0.0.5:554/"
+    escaped = cam(username=SecretStr("a@b"), password=SecretStr("a:b#/%"))
+    assert _rtsp_url(escaped) == "rtsp://a%40b:a%3Ab%23%2F%25@10.0.0.5:554/"
     assert _rtsp_url(cam(url="rtsp://other/stream")) == "rtsp://other/stream"
 
 
 def test_ffmpeg_is_told_how_to_reach_each_kind() -> None:
     rtsp = FfmpegNetworkSource(cam(transport="udp", read_timeout_s=2.5, hwaccel="cuda"))
     assert rtsp._pre_input_args() == ["-hwaccel", "cuda", "-rtsp_transport", "udp",
-                                      "-stimeout", "2500000"]
+                                      "-timeout", "2500000"]
     looped = FfmpegNetworkSource(cam(kind="file", url="clip.mp4"))
     assert looped._pre_input_args() == ["-re", "-stream_loop", "-1"]
     assert looped._input_url() == "clip.mp4"
@@ -319,6 +321,7 @@ def test_the_ws_security_digest_is_what_the_standard_says(monkeypatch: pytest.Mo
             return created
 
     monkeypatch.setattr(onvif_mod, "datetime", _Clock)
+    assert "<Username>a&amp;b</Username>" in _ws_security("a&b", "test")
     header = _ws_security("test-operator", "secret")
     stamp = "2026-09-22T10:30:00Z"
     digest = base64.b64encode(hashlib.sha1(nonce + stamp.encode() + b"secret").digest()).decode()
@@ -396,3 +399,26 @@ def test_credentials_are_added_to_the_stream_address_only_when_missing(
 def test_an_unopened_onvif_source_cannot_be_read() -> None:
     with pytest.raises(CameraConnectError):
         OnvifSource(cam(kind="onvif")).read()
+
+
+def test_decoder_shutdown_waits_for_readers_before_closing_pipes() -> None:
+    from unittest.mock import Mock
+
+    from gorgona.camera.ffmpeg import FfmpegRawReader
+
+    events: list[str] = []
+    decoder = FfmpegRawReader("rtsp", [], 8, 8)
+    proc = Mock()
+    proc.poll.return_value = None
+    proc.terminate.side_effect = lambda: events.append("terminate")
+    proc.wait.side_effect = lambda timeout: events.append("exit")
+    proc.stdin = None
+    proc.stdout.close.side_effect = lambda: events.append("stdout")
+    proc.stderr.close.side_effect = lambda: events.append("stderr")
+    decoder._proc = proc
+    decoder._reader = Mock(join=lambda timeout: events.append("frames"))
+    decoder._stderr_thread = Mock(join=lambda timeout: events.append("errors"))
+    decoder.stop()
+    decoder.stop()
+    assert events == ["terminate", "exit", "frames", "errors", "stdout", "stderr"]
+    assert not decoder.alive

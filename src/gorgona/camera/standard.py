@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from typing import cast
+from urllib.parse import quote
 
 import cv2
 import numpy as np
@@ -29,7 +30,7 @@ def _rtsp_url(cam: CameraConfig) -> str:
         return cam.url
     user = cam.username.get_secret_value() if cam.username else ""
     pwd = cam.password.get_secret_value() if cam.password else ""
-    auth = f"{user}:{pwd}@" if user else ""
+    auth = f"{quote(user, safe='')}:{quote(pwd, safe='')}@" if user else ""
     return f"rtsp://{auth}{cam.host}:554/"
 
 
@@ -59,7 +60,7 @@ class FfmpegNetworkSource(CameraSource):
             args += [
                 "-rtsp_transport",
                 self._cam.transport,
-                "-stimeout",
+                "-timeout",
                 str(int(self._cam.read_timeout_s * 1_000_000)),
             ]
         if self._cam.kind == "file":

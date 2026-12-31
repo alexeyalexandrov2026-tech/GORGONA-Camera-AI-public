@@ -6,7 +6,10 @@ const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"
 const $ = id => document.getElementById(id);
 function message(id, text, error=false){$(id).textContent=text;$(id).classList.toggle("error",error);}
 async function rawRequest(path, options={}){
-  const timeout=path==="/api/cameras/test"?45000:15000;
+  // Channel probes are sequential. Allow the same budget as Test video for each slot.
+  const discovery=path==="/api/cameras/discover";
+  const slots=discovery?Math.max(1,Math.min(32,Number(JSON.parse(options.body).max_channels)||8)):1;
+  const timeout=discovery||path==="/api/cameras/test"?45000*slots:15000;
   const response=await fetch(path,{signal:AbortSignal.timeout(timeout),...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
   const data=response.status===204?{}:await response.json();
   if(!response.ok){const detail=Array.isArray(data.detail)?data.detail.map(e=>e.msg).join("; "):data.detail;const error=new Error(detail||`HTTP ${response.status}`);error.status=response.status;throw error;}

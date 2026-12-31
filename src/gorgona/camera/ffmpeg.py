@@ -14,7 +14,6 @@ idempotent and terminates the child cleanly (no zombies).
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
 import subprocess
@@ -100,6 +99,28 @@ def probe_stream(
     if w <= 0 or h <= 0:
         raise DecodeError("ffprobe could not determine stream dimensions")
     return w, h, fps, codec
+
+
+def _stop_decoder(
+    proc: subprocess.Popen[bytes],
+    reader: threading.Thread | None,
+    stderr_reader: threading.Thread | None,
+) -> None:
+    # Stop the writer first. Closing a pipe while its reader waits can block
+    # shutdown or cause an unhandled read on a closed file.
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+    for worker in (reader, stderr_reader):
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=3)
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
 
 
 class FfmpegRawReader:
@@ -239,18 +260,9 @@ class FfmpegRawReader:
         self._stop.set()
         proc = self._proc
         if proc is not None:
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                try:
-                    if pipe is not None:
-                        pipe.close()
-                except Exception:
-                    pass
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    proc.kill()
+            _stop_decoder(proc, self._reader, self._stderr_thread)
+        self._alive = False
+        self._proc = None
         with self._cond:
             self._cond.notify_all()
 
@@ -445,20 +457,7 @@ class FfmpegJpegReader:
         self._stop.set()
         proc = self._proc
         if proc is not None:
-            # Terminate before closing pipes: another thread may be blocked in write/read.
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3)
-            for worker in (self._reader, self._stderr_thread):
-                if worker is not None and worker is not threading.current_thread():
-                    worker.join(timeout=3)
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                if pipe is not None:
-                    pipe.close()
+            _stop_decoder(proc, self._reader, self._stderr_thread)
         self._alive = False
         self._proc = None
         with self._cond:

@@ -10,6 +10,8 @@ import hashlib
 import os
 import re
 from datetime import UTC, datetime
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
 import requests
 
@@ -35,7 +37,7 @@ def _ws_security(user: str, password: str) -> str:
     return (
         '<s:Header><Security s:mustUnderstand="1" '
         'xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">'
-        f"<UsernameToken><Username>{user}</Username>"
+        f"<UsernameToken><Username>{escape(user)}</Username>"
         f'<Password Type="http://docs.oasis-open.org/wss/2004/01/'
         f'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</Password>'
         f'<Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/'
@@ -86,7 +88,8 @@ class OnvifSource(CameraSource):
         user = self._cam.username.get_secret_value() if self._cam.username else ""
         pwd = self._cam.password.get_secret_value() if self._cam.password else ""
         if user and "@" not in rtsp.split("://", 1)[1].split("/", 1)[0]:
-            rtsp = rtsp.replace("rtsp://", f"rtsp://{user}:{pwd}@", 1)
+            credentials = f"{quote(user, safe='')}:{quote(pwd, safe='')}@"
+            rtsp = rtsp.replace("rtsp://", "rtsp://" + credentials, 1)
         cam = self._cam.model_copy(update={"kind": "rtsp", "url": rtsp})
         self._delegate = FfmpegNetworkSource(cam)
         self._delegate.open()

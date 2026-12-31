@@ -23,7 +23,11 @@ REQUIRED = {
     "models/yolo11s.onnx", "models/yolo11s_b5.onnx", "models/yolov8n.onnx",
     "models/face_detection_yunet_2023mar.onnx", "models/palm_detection_mediapipe_2023feb.onnx",
     "third_party/ffmpeg/bin/ffmpeg.exe", "third_party/ffmpeg/bin/ffprobe.exe",
-    "third_party/ffmpeg/LICENSE.txt", "desktop/GORGONA Desktop.exe",
+    "third_party/ffmpeg/LICENSE.txt", "third_party/ffmpeg/PROVENANCE.md",
+    "third_party/ffmpeg/source/FFmpeg.tar.gz", "third_party/ffmpeg/source/recipes.tar.gz",
+    "third_party/ffmpeg/source/sources.json", "third_party/human_models/README.md",
+    "third_party/human_models/YuNet-LICENSE.txt", "third_party/human_models/Palm-LICENSE.txt",
+    "desktop/GORGONA Desktop.exe",
     "desktop/resources/app.asar", "desktop/LICENSE", "desktop/LICENSES.chromium.html",
 }
 SOURCE = {

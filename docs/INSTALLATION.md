@@ -48,6 +48,12 @@ A checkout excludes ONNX weights and `models/sprites/person.png` and `car.png`. 
 
 Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12` (or pass `-BuildPython` with the absolute path to a separate, trusted CPython 3.12 executable), Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. Production signing requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
 
+Include the pinned FFmpeg source as `third_party/ffmpeg/source/FFmpeg.tar.gz`,
+the build recipes as `recipes.tar.gz` and their provenance and hashes in `sources.json`.
+Document any uncertainty in the recipe revision. Include both human model licenses
+and their README from this commit. Validate the actual bundled FFmpeg RTSP demuxer
+and test a connection, decode, disconnect and reconnect before field acceptance.
+
 Review a standalone UTF-8 inventory JSON. Its fields are `schema_version` (1), `version`, `commit` and `files`. Each key in `files` is the exact slash-separated installation path under `runtime/`, `models/`, `third_party/` or `desktop/`. Each value must specify `size` in bytes, lowercase `sha256`, `license` and `source`. Verify the inventory digest through an independent approval channel. Include all DLLs, launchers, licenses and the signed Desktop files. Match the model registry by size, digest, stage and license. Registry schema 1 requires unique IDs and documented roles, approvers and evaluations. The configured YOLOv8n and YOLO11s detectors must be active with role `detector`, and YOLO11s batch must be active with role `detector-batch`. The release runtime must match `requirements-runtime.lock` exactly, including any bundled pip. With today's lock, exclude pip from the release interpreter. A missing or extra file stops staging.
 
 For staging alone, pass approved values in the indicated environment variables.

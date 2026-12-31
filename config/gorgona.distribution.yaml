@@ -1,6 +1,7 @@
 # Set up your cameras in the dashboard. Credentials are stored separately in config/.env.
 cameras: []
 ai:
+  registry_required: true
   model_path: models/yolo11s.onnx
   batch_model_path: models/yolo11s_b5.onnx
   fallback_model_path: models/yolov8n.onnx

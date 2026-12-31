@@ -245,3 +245,20 @@ else:
     assert not lifecycle._owned_processes(tmp_path)
     assert json.loads(marker.read_text())["was_running"]
     assert lifecycle.finish(tmp_path, restart=False)
+
+
+def test_distribution_requires_registry_and_starts_without_saved_cameras():
+    cfg = load_config(ROOT / "config/gorgona.distribution.yaml", root=ROOT,
+                      create_default=False, inject_secrets=False)
+    assert cfg.ai.enabled and cfg.ai.registry_required
+    assert not cfg.cameras
+    assert cfg.dashboard.host == "127.0.0.1" and not cfg.dashboard.lan_enabled
+
+
+def test_distribution_requires_component_sources_and_notices():
+    assert {
+        "third_party/ffmpeg/source/FFmpeg.tar.gz", "third_party/ffmpeg/source/recipes.tar.gz",
+        "third_party/ffmpeg/source/sources.json", "third_party/ffmpeg/PROVENANCE.md",
+        "third_party/human_models/README.md", "third_party/human_models/YuNet-LICENSE.txt",
+        "third_party/human_models/Palm-LICENSE.txt",
+    } <= stage_release.REQUIRED
