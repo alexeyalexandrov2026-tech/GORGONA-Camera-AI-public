@@ -23,7 +23,7 @@ jobs:
           VM_LINKS: ${{ secrets.VM_VALIDATION_ECED00D }}
         run: |
           $links = $env:VM_LINKS | ConvertFrom-Json -AsHashtable
-          foreach ($version in '1.1.0','1.2.1') {
+          foreach ($version in '1.1.0','1.2.2') {
             try {
               $url = [Uri]$links[$version]
               if ($url.Scheme -ne 'https' -or $url.Host -ne 'release-assets.githubusercontent.com') { throw }
