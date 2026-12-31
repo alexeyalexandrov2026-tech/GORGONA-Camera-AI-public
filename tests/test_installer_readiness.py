@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -262,3 +263,47 @@ def test_distribution_requires_component_sources_and_notices():
         "third_party/human_models/README.md", "third_party/human_models/YuNet-LICENSE.txt",
         "third_party/human_models/Palm-LICENSE.txt",
     } <= stage_release.REQUIRED
+
+
+@pytest.mark.parametrize("field", [
+    "scope", "status", "approved_at", "approved_by", "rights_review",
+])
+def test_production_inventory_requires_positive_release_approval(field):
+    inventory = {"scope": "commercial-distribution", "status": "approved",
+                 "approved_at": "2026-12-30T20:00:00Z", "approved_by": "publisher",
+                 "rights_review": "publisher-release-review"}
+    stage_release.require_distribution_approval(inventory)
+    for value in (None, "", " "):
+        with pytest.raises(ValueError):
+            stage_release.require_distribution_approval({**inventory, field: value})
+    with pytest.raises(ValueError):
+        stage_release.require_distribution_approval({**inventory, "scope": "local field test only"})
+    with pytest.raises(ValueError):
+        stage_release.require_distribution_approval({**inventory, "status": "pending"})
+    with pytest.raises(ValueError):
+        stage_release.require_distribution_approval({**inventory, "approved_at": "2026-12-30"})
+
+
+def test_production_signing_includes_uninstaller_and_rejects_untrusted_signers():
+    script = (ROOT / "scripts/build_installer.ps1").read_text()
+    setup = (ROOT / "installer/gorgona.iss").read_text()
+    assert "SignedUninstaller=yes" in setup and "SignTool=GorgonaRelease" in setup
+    assert "/SGorgonaRelease=" in script and "--commercial" in script
+    assert "verify /pa /all /tw" in script
+    assert "SignerCertificate.Subject" in script
+    assert "SignerCertificate.Issuer" in script
+
+
+def test_every_replaced_stage_path_belongs_to_rollback_inventory():
+    script = (ROOT / "installer/gorgona.iss").read_text()
+    entries = re.findall(r"^\s+\d+: Result := '([^']+)';", script, re.MULTILINE)
+    paths = (stage_release.SOURCE - {"config/gorgona.distribution.yaml"}) | {
+        "config/.env.example", "src", "source", *(s.split("/")[0] for s in stage_release.REQUIRED)
+    }
+    covered = {entry.replace("\\", "/") for entry in entries}
+    for path in paths:
+        assert path in covered or path.split("/")[0] in covered, path
+    assert {"config", "docs", "data", "config/gorgona.yaml", "config/.env"}.isdisjoint(covered)
+    assert len(entries) == len(covered)
+    assert "array[0..LastManaged]" in script
+    assert f"LastManaged = {len(entries) - 1};" in script

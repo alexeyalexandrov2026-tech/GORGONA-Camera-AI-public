@@ -27,14 +27,27 @@ if (-not $SkipCompile) {
 $production = -not ($SkipCompile -or $RcTestMode -or $LifecycleTestMode)
 if ($production) {
     if (-not $InnoLicenseConfirmed) { throw 'Confirm distribution rights for this Inno Setup compiler' }
-    if ($SignerThumbprint -notmatch '^[0-9a-fA-F]{40}$' -or $TimestampUrl -notmatch '^https://[^\s"]+$') {
+    if ($SignerThumbprint -notmatch '\A[0-9a-fA-F]{40}\z' -or $TimestampUrl -cnotmatch '\Ahttps://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?\z') {
         throw 'Production requires a signer thumbprint and HTTPS timestamp service'
     }
-    $signTool = (Get-Command signtool.exe -ErrorAction Stop).Source
+    $signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source
+    $toolSignature = Get-AuthenticodeSignature -LiteralPath $signTool
+    if ($toolSignature.Status -ne 'Valid' -or $toolSignature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+        throw 'A verified Windows SDK SignTool is required'
+    }
+    $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SignerThumbprint" -ErrorAction Stop
+    if (-not $signer.HasPrivateKey -or $signer.Subject -eq $signer.Issuer -or
+        $signer.NotAfter -le (Get-Date) -or $signer.NotBefore -gt (Get-Date) -or
+        -not $signer.Verify() -or '1.3.6.1.5.5.7.3.3' -notin $signer.EnhancedKeyUsageList.ObjectId) {
+        throw 'A valid, CA-issued code signing identity is required'
+    }
 }
 function Assert-ReleaseSignature([string]$Path) {
+    & $signTool verify /pa /all /tw $Path
+    if ($LASTEXITCODE -ne 0) { throw 'Windows signature or timestamp verification failed' }
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ine $SignerThumbprint -or
+        $sig.SignerCertificate.Subject -eq $sig.SignerCertificate.Issuer -or
         -not $sig.TimeStamperCertificate) { throw "Unverified release signature: $Path" }
 }
 $dirty = & git -C $Root status --porcelain --untracked-files=all
@@ -76,7 +89,9 @@ if ($BuildPython) {
     & $interpreter @pythonFlags -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))"
     if ($LASTEXITCODE -ne 0) { throw 'Select a trusted CPython 3.12 build interpreter' }
 }
-& $interpreter @pythonFlags (Join-Path $Root 'scripts\stage_release.py') $Root $BinaryRoot $desktopPackage $stage $Inventory $InventorySha256 $head $Version
+$approvalArgs = @()
+if ($production) { $approvalArgs += '--commercial' }
+& $interpreter @pythonFlags (Join-Path $Root 'scripts\stage_release.py') $Root $BinaryRoot $desktopPackage $stage $Inventory $InventorySha256 $head $Version @approvalArgs
 if ($LASTEXITCODE -ne 0) { throw 'Release inventory verification failed' }
 if ($production) { Assert-ReleaseSignature (Join-Path $stage 'desktop\GORGONA Desktop.exe') }
 & (Join-Path $stage 'runtime\python.exe') -I -B (Join-Path $Root 'scripts\check_release_runtime.py') $stage
@@ -95,12 +110,17 @@ if ($production) {
 $defines = @("/DStageDir=$stage", "/DMyAppVersion=$Version", "/O$compileDir")
 if ($RcTestMode) { $defines += '/DRcTestMode=1' }
 if ($LifecycleTestMode) { $defines += '/DLifecycleTestMode=1' }
+if ($production) {
+    # Inno signs both its embedded uninstaller and the final setup executable.
+    # $q and $f are literal ISCC substitutions. Pass one argument without a shell.
+    $signCommand = '/SGorgonaRelease=$q' + $signTool.Replace('$', '$$') +
+        '$q sign /sha1 ' + $SignerThumbprint + ' /fd SHA256 /tr ' + $TimestampUrl + ' /td SHA256 $f'
+    $defines += @('/DCommercialSigning=1', $signCommand)
+}
 & $iscc @defines (Join-Path $Root 'installer\gorgona.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
 if ($production) {
     $candidate = Join-Path $compileDir $filename
-    & $signTool sign /sha1 $SignerThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $candidate
-    if ($LASTEXITCODE -ne 0) { throw 'Setup signing failed. Do not distribute the candidate.' }
     Assert-ReleaseSignature $candidate
     [IO.File]::Move($candidate, $installer)
     [IO.Directory]::Delete($compileDir, $false)

@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -37,6 +38,19 @@ SOURCE = {
     "requirements.txt", "requirements-runtime.lock", "pyproject.toml",
     "LICENSE", "THIRD_PARTY_NOTICES.md",
 }
+
+
+def require_distribution_approval(inventory: dict[str, Any]) -> None:
+    """The separately pinned inventory must grant this specific distribution scope."""
+    if (inventory.get("scope") != "commercial-distribution"
+            or inventory.get("status") != "approved"):
+        raise ValueError("Inventory is not approved for commercial distribution")
+    for key in ("approved_at", "approved_by", "rights_review"):
+        value = inventory.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Missing distribution approval field: {key}")
+    if datetime.fromisoformat(inventory["approved_at"]).tzinfo is None:
+        raise ValueError("Distribution approval needs a timezone")
 
 
 def digest(path: Path) -> str:
@@ -118,6 +132,7 @@ def main() -> None:
     parser.add_argument("expected_hash")
     parser.add_argument("commit")
     parser.add_argument("version")
+    parser.add_argument("--commercial", action="store_true")
     args = parser.parse_args()
     data = args.inventory.read_bytes()
     if hashlib.sha256(data).hexdigest() != args.expected_hash.lower():
@@ -126,6 +141,8 @@ def main() -> None:
     if (manifest["schema_version"] != 1 or manifest["commit"] != args.commit
             or manifest["version"] != args.version):
         raise ValueError("Stale inventory")
+    if args.commercial:
+        require_distribution_approval(manifest)
     folders = {k: args.binary / k for k in ("runtime", "models", "third_party")}
     folders["desktop"] = args.desktop
     files = {f"{k}/{rel}": p for k, folder in folders.items() for rel, p in tree(folder).items()}

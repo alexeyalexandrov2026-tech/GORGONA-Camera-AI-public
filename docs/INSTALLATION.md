@@ -1,6 +1,6 @@
 # Installation and release checks
 
-The source version is **1.1.0**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+The source version is **1.2.1**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
 
 ## Installed Windows application
 
@@ -56,11 +56,15 @@ and test a connection, decode, disconnect and reconnect before field acceptance.
 
 Review a standalone UTF-8 inventory JSON. Its fields are `schema_version` (1), `version`, `commit` and `files`. Each key in `files` is the exact slash-separated installation path under `runtime/`, `models/`, `third_party/` or `desktop/`. Each value must specify `size` in bytes, lowercase `sha256`, `license` and `source`. Verify the inventory digest through an independent approval channel. Include all DLLs, launchers, licenses and the signed Desktop files. Match the model registry by size, digest, stage and license. Registry schema 1 requires unique IDs and documented roles, approvers and evaluations. The configured YOLOv8n and YOLO11s detectors must be active with role `detector`, and YOLO11s batch must be active with role `detector-batch`. The release runtime must match `requirements-runtime.lock` exactly, including any bundled pip. With today's lock, exclude pip from the release interpreter. A missing or extra file stops staging.
 
+The commercial build additionally requires `scope` equal to `commercial-distribution`, `status` equal to `approved`, a timezone-aware ISO 8601 `approved_at`, a named `approved_by` and a `rights_review` reference. These are release evidence fields. Their presence cannot establish distribution rights. Obtain the approved digest separately and keep sensitive information out of the inventory, which ships with the product. A field-test inventory is ineligible.
+
+Use a CA-issued code-signing certificate with its private key accessible through the current user's Windows certificate store. Confirm the publisher and public trust on a clean machine. Keep signing keys out of the repository and CI. The compiler signs the embedded uninstaller and Setup using the same signer and HTTPS RFC 3161 service. The builder checks the Desktop and Setup signatures and timestamps. On an isolated machine verify the installed Desktop and uninstaller with `signtool verify /pa /all /tw`, compare their signer thumbprints with the approved publisher and reject any warning.
+
 For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
 $inputs = @{
-    Version = '1.1.0'
+    Version = '1.2.1'
     BinaryRoot = $env:GORGONA_BINARY_ROOT
     Inventory = $env:GORGONA_RELEASE_INVENTORY
     InventorySha256 = $env:GORGONA_INVENTORY_SHA256
@@ -93,3 +97,20 @@ the entire installation, backup and setup log. Do not start monitoring or delete
 the backup until recovery has been verified. The historical 1.0.5 cold upgrade
 helper also blocks automatic restart while setup is active, recovery markers
 remain or required files are missing. Its pinned installer cannot deploy 1.1.0.
+
+### Automated Windows lifecycle check
+
+The manual `windows-lifecycle.yml` job runs only for the repository owner on main.
+It uses disposable GitHub-hosted Windows Server 2022 and 2025 VMs. The maintainer
+stages both validation packages in an unpublished draft and supplies a short-lived
+Actions secret `VM_VALIDATION_ECED00D` mapping the two version strings to private
+GitHub asset download URLs as JSON. Never put the links in workflow inputs or logs.
+Review the pinned executable hashes and source revisions before changing versions.
+Remove the temporary secret and staging draft after the run.
+
+The scenario installs the baseline, checks the live gateway, forces a late file
+write failure, checks rollback and service recovery, upgrades in place, then
+uninstalls. It verifies the immutable payload, configuration, startup registration
+and a recording marker. The validation identity is separate from the customer
+identity. This scenario cannot establish publisher trust, physical device behavior,
+power failure recovery or delivery to a handset.

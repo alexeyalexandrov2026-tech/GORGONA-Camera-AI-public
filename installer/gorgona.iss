@@ -3,7 +3,7 @@
 
 #define MyAppName "Gorgona One Cherubim"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.2.1"
 #endif
 #define MyAppPublisher "Gorgona One Cherubim"
 #define MyAppExe "runtime\pythonw.exe"
@@ -49,6 +49,15 @@ AppPublisher={#MyAppPublisher}
 AppVerName={#MyAppName} {#MyAppVersion}
 ; Per-user install: works without admin (the target machine's user is non-elevated).
 PrivilegesRequired=lowest
+#ifdef CommercialSigning
+  #if Int(RcTestMode) || Int(LifecycleTestMode)
+    #error Commercial signing is incompatible with validation mode
+  #endif
+SignTool=GorgonaRelease
+SignedUninstaller=yes
+#elif !Int(RcTestMode) && !Int(LifecycleTestMode)
+  #error Commercial builds require the signing configuration in build_installer.ps1
+#endif
 CloseApplications=yes
 RestartApplications=no
 #if Int(RcTestMode)
@@ -151,14 +160,16 @@ Type: filesandordirs; Name: "{app}\src\__pycache__"
 WelcomeLabel2=This will install [name/ver] — a local 24/7 AI camera monitor.%n%nCamera analysis runs on this machine. Remote access and cloud archival are optional and must be configured separately.
 
 [Code]
+const
+  LastManaged = 14;
 var
   QuiescedBySetup: Boolean;
   BinaryBackupCreated: Boolean;
   BinaryBackupComplete: Boolean;
-  Preserved: array[0..11] of Boolean;
+  Preserved: array[0..LastManaged] of Boolean;
   RestartAttempted: Boolean;
-  SavedInventory: array[0..11] of String;
-  Moved: array[0..11] of Boolean;
+  SavedInventory: array[0..LastManaged] of String;
+  Moved: array[0..LastManaged] of Boolean;
 
 function BackupPath: String;
 begin
@@ -180,6 +191,9 @@ begin
     9: Result := 'source';
     10: Result := 'LICENSE';
     11: Result := 'THIRD_PARTY_NOTICES.md';
+    12: Result := 'docs\QUICKSTART.md';
+    13: Result := 'config\.env.example';
+    14: Result := 'config\gorgona.demo.yaml';
   end;
 end;
 
@@ -236,7 +250,7 @@ var
   Index: Integer;
 begin
   Result := False;
-  for Index := 0 to 11 do
+  for Index := 0 to LastManaged do
     if Moved[Index] and (SavedInventory[Index] <> Inventory(BackupPath, Index)) then Exit;
   Result := True;
 end;
@@ -248,11 +262,24 @@ var
 begin
   Result := False;
   if not FileExists(BackupPath + '\runtime\python.exe') then Exit;
-  for Index := 0 to 11 do begin
+  for Index := 0 to LastManaged do begin
     Saved := BackupPath + '\' + ManagedEntry(Index);
     if Preserved[Index] <> (DirExists(Saved) or FileExists(Saved)) then Exit;
   end;
   Result := MovedFilesIntact;
+end;
+
+function SafeParent(Path: String): Boolean;
+var
+  Found: TFindRec;
+begin
+  Result := False;
+  if not FindFirst(ExtractFileDir(Path), Found) then Exit;
+  try
+    Result := ((Found.Attributes and $400) = 0) and ((Found.Attributes and $10) <> 0);
+  finally
+    FindClose(Found);
+  end;
 end;
 
 function BackupBinaries: Boolean;
@@ -264,9 +291,15 @@ begin
   if DirExists(BackupPath) then Exit;
   if not CreateDir(BackupPath) then Exit;
   BinaryBackupCreated := True;
-  for Index := 0 to 11 do begin
+  for Index := 0 to LastManaged do begin
     Source := ExpandConstant('{app}\') + ManagedEntry(Index);
     Destination := BackupPath + '\' + ManagedEntry(Index);
+    if Index >= 12 then begin
+      // Only replace shipped files, never the surrounding user directories.
+      if DirExists(ExtractFileDir(Source)) and not SafeParent(Source) then Exit;
+      if DirExists(Source) then Exit;
+      if not ForceDirectories(ExtractFileDir(Destination)) or not SafeParent(Destination) then Exit;
+    end;
     Preserved[Index] := DirExists(Source) or FileExists(Source);
     if Preserved[Index] then begin
       SavedInventory[Index] := Inventory(ExpandConstant('{app}'), Index);
@@ -290,10 +323,24 @@ begin
   Result := False;
   if not MovedFilesIntact then Exit;
   Result := True;
-  for Index := 0 to 11 do begin
+  for Index := 0 to LastManaged do begin
     Source := BackupPath + '\' + ManagedEntry(Index);
     Destination := ExpandConstant('{app}\') + ManagedEntry(Index);
-    if Moved[Index] then begin
+    if Moved[Index] and (Index >= 12) then begin
+      // Never remove a nonempty directory or follow a link at a file target.
+      if not ForceDirectories(ExtractFileDir(Destination)) or not SafeParent(Destination) or
+         not SafeParent(Source) or DirExists(Source) then
+        Result := False
+      else if not BinaryBackupComplete and (FileExists(Destination) or DirExists(Destination)) then
+        Result := False
+      else if DirExists(Destination) and not RemoveDir(Destination) then
+        Result := False
+      else if FileExists(Destination) and not DeleteFile(Destination) then
+        Result := False
+      else if not RenameFile(Source, Destination) then
+        Result := False
+      else Moved[Index] := False;
+    end else if Moved[Index] then begin
       if (DirExists(Destination) or FileExists(Destination)) and
          ((not BinaryBackupComplete) or not DelTree(Destination, True, True, True)) then begin
         Result := False;
@@ -305,6 +352,8 @@ begin
     end;
   end;
   if Result then begin
+    RemoveDir(BackupPath + '\docs');
+    RemoveDir(BackupPath + '\config');
     Result := RemoveDir(BackupPath);
     BinaryBackupCreated := not Result;
     BinaryBackupComplete := False;
