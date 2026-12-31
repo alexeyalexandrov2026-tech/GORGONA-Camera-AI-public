@@ -1,0 +1,25 @@
+# cloudflared configuration for GORGONA's control origin (copy to %USERPROFILE%\.cloudflared\config.yml).
+#
+# The tunnel reaches only the dedicated loopback listener (tunnel.listen_port in gorgona.yaml,
+# 8766 by default) - never the dashboard's own port 8765. That listener accepts exactly the
+# hostname below, from this PC only, and passes the dashboard page, sign-in, push subscription,
+# the event list and the owner's controls. Live video, pictures and clips never go through it.
+#
+#   cloudflared tunnel login
+#   cloudflared tunnel create gorgona
+#   cloudflared tunnel route dns gorgona cam.example.org
+#   cloudflared tunnel run gorgona          (or: cloudflared service install)
+
+tunnel: gorgona
+credentials-file: C:\Users\<you>\.cloudflared\<tunnel-id>.json
+
+ingress:
+  - hostname: cam.example.org              # the same value as tunnel.public_origin
+    service: http://127.0.0.1:8766
+    originRequest:
+      # Keep the public hostname as Host: the listener refuses any other.
+      httpHostHeader: cam.example.org
+      connectTimeout: 10s
+      disableChunkedEncoding: false
+  # Anything else that reaches this tunnel is refused at the edge.
+  - service: http_status:404

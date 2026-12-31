@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>GORGONA — подключение</title>
+  <link rel="stylesheet" href="offline.css">
+  <script src="offline.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="brand">GORGONA</p>
+    <h1>Мониторинг пока недоступен</h1>
+    <p>Окно не подключилось к локальной службе. Проверьте состояние мониторинга и повторите попытку.</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="retry" type="button">Повторить</button>
+      <button id="start" type="button">Запустить мониторинг</button>
+    </div>
+  </main>
+</body>
+</html>

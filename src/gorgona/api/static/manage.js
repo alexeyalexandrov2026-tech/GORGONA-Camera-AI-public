@@ -1,0 +1,582 @@
+"use strict";
+// One shared authentication flow; video and EventSource use an HttpOnly session cookie.
+let CSRF = "";
+let configuredCameras = [];
+const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = id => document.getElementById(id);
+function message(id, text, error=false){$(id).textContent=text;$(id).classList.toggle("error",error);}
+async function rawRequest(path, options={}){
+  const timeout=path==="/api/cameras/test"?45000:15000;
+  const response=await fetch(path,{signal:AbortSignal.timeout(timeout),...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
+  const data=response.status===204?{}:await response.json();
+  if(!response.ok){const detail=Array.isArray(data.detail)?data.detail.map(e=>e.msg).join("; "):data.detail;const error=new Error(detail||`HTTP ${response.status}`);error.status=response.status;throw error;}
+  return data;
+}
+// A phone opened through an access link remembers its code, so it signs in again by itself after the monitor
+// restarts or its day-long session ends. Revoking the code on the computer still cuts it off.
+const PAIR_KEY="gorgona-pair";
+function storedCode(){try{return localStorage.getItem(PAIR_KEY)||"";}catch(_){return "";}}
+function storeCode(code){try{if(code)localStorage.setItem(PAIR_KEY,code);else localStorage.removeItem(PAIR_KEY);}catch(_){}}
+function installedApp(){
+  return window.navigator.standalone===true||window.matchMedia("(display-mode: standalone)").matches;
+}
+async function authenticate(){
+  const paired=new URLSearchParams(location.hash.slice(1)).get("pair");
+  if(paired){
+    // Point "Add to Home Screen" at this code: an installed app has storage of its own, so
+    // whatever Safari remembers is invisible to it and it would ask for the key on every launch.
+    const link=$("app-manifest");
+    if(link)link.href="/manifest.webmanifest?code="+encodeURIComponent(paired);
+    // Keep the code in the address bar until the app is installed; once it is, the start URL
+    // carries it and the bar can be clean.
+    if(installedApp())history.replaceState(null,"",location.pathname);
+  }
+  const login=async code=>{
+    const session=await rawRequest("/api/session",{method:"POST",body:JSON.stringify({token:code})});
+    CSRF=session.csrf;
+    return session;
+  };
+  if(paired){
+    try{await login(paired);storeCode(paired);return;}catch(_){}
+  }
+  try{const session=await rawRequest("/api/session");CSRF=session.csrf;return;}catch(_){}
+  let revoked=false;
+  const remembered=storedCode();
+  if(remembered){
+    try{await login(remembered);return;}
+    catch(error){if(error.status===401){storeCode("");revoked=true;}}
+  }
+  if(revoked||paired)$("login-hint").textContent="This access link is no longer valid. Ask the administrator for a new link.";
+  $("login-dialog").showModal();
+  return new Promise(resolve=>{$("login-form").onsubmit=async event=>{
+    event.preventDefault();
+    const typed=$("login-token").value;
+    try{const session=await login(typed);
+      // Keep a code entered from a personal access link, so this phone is never asked twice - it is
+      // asked at all only because an app on the Home Screen cannot see what Safari stored.
+      // The server says which kind of key it was; the owner's own is not kept here.
+      if(session.guest)storeCode(typed);
+      $("login-token").value="";$("login-dialog").close();resolve();
+    }catch(error){message("login-error",error.message,true);}
+  };});
+}
+$("login-dialog").addEventListener("cancel",event=>event.preventDefault());
+const authReady=authenticate();
+let renewingSession=null;
+async function dashboardRequest(path,method="GET",data){
+  await authReady;
+  const send=()=>rawRequest(path,{method,headers:{"X-Gorgona-Token":CSRF},...(data===undefined?{}:{body:JSON.stringify(data)})});
+  try{return await send();}catch(error){
+    if(error.status!==401)throw error;
+    // The server can restart or expire a session while this tab stays open for days.
+    // Share one renewal across concurrent polls; only retry after authentication rejection.
+    if(!renewingSession)renewingSession=authenticate().finally(()=>{renewingSession=null;});
+    await renewingSession;
+    return send();
+  }
+}
+function showTab(name){document.querySelector(`#nav button[data-tab="${name}"]`).click();}
+async function refreshCameras(){
+  try{
+    const data=await dashboardRequest("/api/cameras");configuredCameras=data.cameras;
+    $("setup-welcome").classList.toggle("hidden",configuredCameras.length>0);
+    $("camera-list").replaceChildren();
+    for(const camera of configuredCameras){
+      const panel=document.createElement("article");panel.className="panel cam-settings";
+      panel.innerHTML=`<h3>${escapeHTML(camera.name)}</h3><p>${escapeHTML(camera.host||camera.kind)} · channel ${camera.channel+1} · ${camera.enabled?escapeHTML(camera.runtime?.state||"connecting"):"disabled"}</p><div class="toolbar"><button data-action="edit">Edit</button><button data-action="test">Test video</button><button data-action="zone">Zones</button><button data-action="toggle">${camera.enabled?"Disable":"Enable"}</button><button class="danger" data-action="delete">Delete</button></div>`;
+      panel.querySelector('[data-action="edit"]').onclick=()=>editCamera(camera);
+      panel.querySelector('[data-action="zone"]').onclick=()=>editZones(camera);
+      panel.querySelector('[data-action="test"]').onclick=event=>busy(event.target,async()=>{const result=await dashboardRequest("/api/cameras/test","POST",{id:camera.id,host:camera.host,kind:camera.kind,channel:camera.channel,stream:camera.stream,control_port:camera.control_port,stream_port:camera.stream_port,http_port:camera.http_port,url:camera.url||undefined});message("camera-message",result.ok?`Video received: ${result.width} × ${result.height}, ${result.codec}`:result.detail,!result.ok);});
+      panel.querySelector('[data-action="toggle"]').onclick=event=>busy(event.target,async()=>{await dashboardRequest(`/api/cameras/${encodeURIComponent(camera.id)}`,"PATCH",{enabled:!camera.enabled});await refreshCameras();});
+      panel.querySelector('[data-action="delete"]').onclick=()=>{if(confirm(`Delete camera "${camera.name}"? Saved events are kept.`))busy(panel.querySelector('[data-action="delete"]'),async()=>{await dashboardRequest(`/api/cameras/${encodeURIComponent(camera.id)}`,"DELETE");await refreshCameras();});};
+      $("camera-list").append(panel);
+    }
+  }catch(error){message("camera-message",error.message,true);}
+}
+async function busy(button,action){button.disabled=true;try{await action();}catch(error){message("camera-message",error.message,true);}finally{button.disabled=false;}}
+let editingCamera=null;
+function editCamera(camera=null){
+  editingCamera=camera;$("camera-form").reset();$("camera-dialog-title").textContent=camera?"Camera settings":"Add camera";
+  const defaults={id:`camera_${Date.now().toString(36)}`,name:"New camera",host:"",kind:"hd_vendor",channel:0,stream:"sub",control_port:6001,stream_port:6002,target_fps:8,url:"",...camera};
+  for(const key of ["id","name","host","kind","stream","control_port","stream_port","target_fps","url"]){$("cam-"+key).value=defaults[key]??"";}
+  $("cam-channel").value=defaults.channel+1;$("cam-id").readOnly=Boolean(camera);
+  $("cam-password").placeholder=camera?.has_credentials?"Leave empty to keep it":"Device password";
+  message("form-message","");$("discovery-list").replaceChildren();$("camera-dialog").showModal();
+}
+function cameraSpec(){
+  const data={};for(const key of ["id","name","host","kind","stream"]){data[key]=$("cam-"+key).value.trim();}
+  for(const key of ["control_port","stream_port","target_fps"]){data[key]=Number($("cam-"+key).value);}
+  data.channel=Number($("cam-channel").value)-1;
+  if($("cam-url").value.trim())data.url=$("cam-url").value.trim();
+  for(const key of ["username","password"]){if($("cam-"+key).value)data[key]=$("cam-"+key).value;}
+  return data;
+}
+$("camera-form").onsubmit=async event=>{
+  event.preventDefault();const button=$("camera-save");button.disabled=true;
+  try{const data=cameraSpec();await dashboardRequest(editingCamera?`/api/cameras/${encodeURIComponent(editingCamera.id)}`:"/api/cameras",editingCamera?"PATCH":"POST",data);
+    $("cam-password").value="";$("camera-dialog").close();await refreshCameras();message("camera-message","Settings saved. The other cameras keep running.");showTab("cameras");
+  }catch(error){message("form-message",error.message,true);}finally{button.disabled=false;}
+};
+$("camera-test").onclick=async event=>{
+  event.target.disabled=true;message("form-message","Checking the connection and video decoding…");
+  try{const result=await dashboardRequest("/api/cameras/test","POST",cameraSpec());message("form-message",result.ok?`Video received: ${result.width} × ${result.height}, ${result.codec}`:result.detail,!result.ok);}catch(error){message("form-message",error.message,true);}finally{event.target.disabled=false;}
+};
+$("camera-discover").onclick=async event=>{
+  event.target.disabled=true;message("form-message","Checking NVR channels. Empty channels may answer slowly…");
+  try{const spec=cameraSpec();const result=await dashboardRequest("/api/cameras/discover","POST",{host:spec.host,control_port:spec.control_port,stream_port:spec.stream_port,username:spec.username,password:spec.password,max_channels:Number($("discover-count").value)});
+    $("discovery-list").replaceChildren();for(const channel of result.channels.filter(c=>c.ok)){
+      const button=document.createElement("button");button.type="button";button.textContent=`Channel ${channel.channel+1} (${channel.width}×${channel.height})${channel.already_configured?" — already added":" — select"}`;
+      button.disabled=channel.already_configured;button.onclick=()=>{$("cam-channel").value=channel.channel+1;$("cam-name").value=`Camera ${channel.channel+1}`;message("form-message","Channel selected. Press \"Save camera\".");};$("discovery-list").append(button);
+    }message("form-message",`Cameras found: ${result.channels.filter(c=>c.ok).length}. Choose a channel to add.`);
+  }catch(error){message("form-message",error.message,true);}finally{event.target.disabled=false;}
+};
+document.querySelectorAll('[data-add-camera]').forEach(button=>button.onclick=()=>editCamera());
+document.querySelectorAll('[data-close-dialog]').forEach(button=>button.onclick=()=>$(button.dataset.closeDialog).close());
+document.querySelector('[data-tab="cameras"]').addEventListener("click",refreshCameras);
+
+let zoneCamera=null,zoneIndex=-1,zonePoints=[];
+function editZones(camera){
+  zoneCamera=camera;$("zone-title").textContent=`Zones: ${camera.name}`;$("zone-select").replaceChildren();
+  for(const [index,zone] of camera.zones.entries()){const option=new Option(zone.name,index);$("zone-select").add(option);}
+  $("zone-select").add(new Option("New zone",-1));$("zone-select").value=-1;selectZone();
+  $("zone-image").src=`/api/snapshot/${encodeURIComponent(camera.id)}`;message("zone-message","");$("zone-dialog").showModal();
+}
+// "exclude" and "ignore" behave the same everywhere in the pipeline, so they are one choice here.
+const ZONE_NAMES={ignore:"Exclusion",include:"Watch"};
+const ZONE_HELP={
+  ignore:"Motion and objects inside the outline are ignored: a tree in the wind, a road, a neighbour's yard.",
+  include:"If there is at least one watch zone, the camera watches only inside such zones — everything outside them is ignored. Here you choose whom to report and the sensitivity."};
+function updateZoneKind(){
+  const kind=$("zone-kind").value;
+  $("zone-watch").classList.toggle("hidden",kind!=="include");
+  $("zone-kind-help").textContent=ZONE_HELP[kind];
+  // A new zone still wearing the other kind's default name takes this kind's.
+  if(zoneIndex<0&&Object.values(ZONE_NAMES).includes($("zone-name").value))$("zone-name").value=ZONE_NAMES[kind];
+}
+function selectZone(){
+  zoneIndex=Number($("zone-select").value);
+  const zone=zoneIndex<0?null:zoneCamera.zones[zoneIndex];
+  zonePoints=zone?zone.polygon.map(p=>[...p]):[];
+  $("zone-name").value=zone?zone.name:ZONE_NAMES.ignore;
+  $("zone-kind").value=zone&&zone.kind==="include"?"include":"ignore";
+  $("zone-person").checked=zone?zone.person_alerts!==false:true;
+  $("zone-vehicle").checked=zone?zone.vehicle_alerts!==false:true;
+  $("zone-animal").checked=zone?zone.animal_alerts!==false:true;
+  $("zone-sensitivity").value=zone&&zone.sensitivity?zone.sensitivity:"medium";
+  $("zone-role").value=zone&&zone.role?zone.role:"";
+  $("camera-role").value=zoneCamera.role||"perimeter";
+  updateZoneKind();drawZone();
+}
+$("zone-kind").onchange=updateZoneKind;
+function drawZone(){const canvas=$("zone-canvas"),ctx=canvas.getContext("2d");ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(zonePoints.length){ctx.beginPath();zonePoints.forEach(([x,y],index)=>index?ctx.lineTo(x*canvas.width,y*canvas.height):ctx.moveTo(x*canvas.width,y*canvas.height));if(zonePoints.length>2)ctx.closePath();ctx.fillStyle="#ff704044";ctx.strokeStyle="#ffaf70";ctx.lineWidth=3;ctx.fill();ctx.stroke();
+    zonePoints.forEach(([x,y])=>{ctx.beginPath();ctx.arc(x*canvas.width,y*canvas.height,5,0,7);ctx.fillStyle="#fff";ctx.fill();});}
+  $("zone-points").textContent=zonePoints.map(([x,y],i)=>`${i+1}: ${Math.round(x*100)}%, ${Math.round(y*100)}%`).join(" · ")||"Mark at least three zone vertices on the image.";
+}
+$("zone-select").onchange=selectZone;
+$("zone-canvas").onpointerdown=event=>{if(zonePoints.length>=32)return;const rect=event.target.getBoundingClientRect();zonePoints.push([Math.min(1,Math.max(0,(event.clientX-rect.left)/rect.width)),Math.min(1,Math.max(0,(event.clientY-rect.top)/rect.height))]);drawZone();};
+$("zone-add-point").onclick=()=>{const x=Number($("zone-x").value)/100,y=Number($("zone-y").value)/100;if(x>=0&&x<=1&&y>=0&&y<=1){zonePoints.push([x,y]);drawZone();}};
+$("zone-undo").onclick=()=>{zonePoints.pop();drawZone();};$("zone-clear").onclick=()=>{zonePoints=[];drawZone();};
+async function saveZone(remove=false){
+  const button=$("zone-save");button.disabled=true;
+  try{const zones=zoneCamera.zones.map(z=>({...z}));if(remove){if(zoneIndex<0)throw new Error("Choose a saved zone.");zones.splice(zoneIndex,1);}else{
+    if(zonePoints.length<3)throw new Error("At least three vertices are needed.");
+    const before=zoneIndex>=0?zones[zoneIndex]:{};
+    const watch=$("zone-kind").value==="include";
+    const zone={...before,name:$("zone-name").value.trim()||ZONE_NAMES[watch?"include":"ignore"],polygon:zonePoints,
+      // An old "exclude" zone left as "not watched" keeps its own word for it.
+      kind:watch?"include":(before.kind==="exclude"?"exclude":"ignore"),
+      person_alerts:$("zone-person").checked,vehicle_alerts:$("zone-vehicle").checked,
+      animal_alerts:$("zone-animal").checked,sensitivity:$("zone-sensitivity").value,
+      role:$("zone-role").value||null};
+    if(zoneIndex>=0)zones[zoneIndex]=zone;else zones.push(zone);
+  }await dashboardRequest(`/api/cameras/${encodeURIComponent(zoneCamera.id)}`,"PATCH",{zones,role:$("camera-role").value});$("zone-dialog").close();await refreshCameras();message("camera-message","Zones saved and applied.");
+  }catch(error){message("zone-message",error.message,true);}finally{button.disabled=false;}
+}
+$("zone-save").onclick=()=>saveZone();$("zone-delete").onclick=()=>saveZone(true);
+// -- alert settings: the owner's, in plain words; credentials stay in config\.env ----------
+const AL_CHANNELS=[["windows","Windows — pop-ups on this computer"],["telegram","Telegram"],["email","Email"],["webhook","Webhook"]];
+const AL_SEVERITY=[["info","everything"],["warning","warnings and above"],["high","important and critical"],["critical","critical only"]];
+const AL_TYPES={person_detected:"Person",vehicle_detected:"Vehicle",animal_detected:"Animal",
+  loitering:"Loitering",running:"Running",vehicle_stopped:"Vehicle stopped",person_down:"Person down",crouching:"Crouching by a car",
+  object_detected:"Object",object_appeared:"Object appeared",object_removed:"Object removed",
+  motion_started:"Motion",motion_ended:"Motion ended",scene_changed:"Scene changed",
+  camera_moved:"Camera moved",camera_obstructed:"Camera obstructed",stream_frozen:"Video frozen",
+  black_frame:"Black frame",camera_offline:"Camera offline",camera_online:"Camera back online",
+  decoder_failure:"Decoder failure",reconnecting:"Reconnecting",system_recovered:"System recovered",
+  storage_low:"Low disk space",daily_report:"Morning report",system_notice:"System notice"};
+function showAlerts(data){
+  const a=data.alerts;
+  $("al-enabled").checked=a.enabled;
+  $("al-conf").value=a.min_confidence;$("al-conf-value").textContent=Math.round(a.min_confidence*100)+"%";
+  $("al-cooldown").value=a.cooldown_s;
+  $("al-threat").value=a.min_threat||"medium";
+  $("al-quiet").checked=a.quiet_hours.enabled;$("al-quiet-start").value=a.quiet_hours.start;$("al-quiet-end").value=a.quiet_hours.end;
+  $("al-channels").replaceChildren();
+  for(const [key,label] of AL_CHANNELS){
+    const row=document.createElement("div");row.className="al-channel";
+    row.innerHTML=`<label class="name"><input type="checkbox" data-channel="${key}"/> ${escapeHTML(label)}</label>
+      <select data-severity="${key}">${AL_SEVERITY.map(([v,t])=>`<option value="${v}">${escapeHTML(t)}</option>`).join("")}</select>
+      <span class="state"></span>`;
+    row.querySelector("input").checked=a[key].enabled;
+    row.querySelector("select").value=a[key].min_severity;
+    // "On but never sends" usually means the credentials were never put in config\.env.
+    row.querySelector(".state").textContent=data.ready[key]?"":"no settings in config\\.env — will not send";
+    $("al-channels").append(row);
+  }
+  $("al-types").replaceChildren();
+  for(const type of data.event_types){
+    const label=document.createElement("label");
+    label.innerHTML=`<input type="checkbox" value="${escapeHTML(type)}"/> ${escapeHTML(AL_TYPES[type]||type)}`;
+    label.querySelector("input").checked=a.enabled_event_types.includes(type);
+    $("al-types").append(label);
+  }
+}
+async function loadAlerts(){
+  message("alerts-message","");
+  try{showAlerts(await dashboardRequest("/api/alerts"));}
+  catch(error){message("alerts-message",error.status===403?"Notification settings are available to the owner only.":error.message,true);}
+}
+$("al-conf").oninput=()=>{$("al-conf-value").textContent=Math.round(Number($("al-conf").value)*100)+"%";};
+$("alerts-form").onsubmit=async event=>{
+  event.preventDefault();const button=$("al-save");button.disabled=true;
+  const patch={enabled:$("al-enabled").checked,min_confidence:Number($("al-conf").value),
+    cooldown_s:Number($("al-cooldown").value),min_threat:$("al-threat").value,
+    quiet_hours:{enabled:$("al-quiet").checked,start:$("al-quiet-start").value,end:$("al-quiet-end").value},
+    enabled_event_types:[...$("al-types").querySelectorAll("input:checked")].map(i=>i.value)};
+  for(const [key] of AL_CHANNELS)patch[key]={enabled:$("al-channels").querySelector(`[data-channel="${key}"]`).checked,
+    min_severity:$("al-channels").querySelector(`[data-severity="${key}"]`).value};
+  try{showAlerts(await dashboardRequest("/api/alerts","PATCH",patch));message("alerts-message","Saved and applied — no restart needed.");}
+  catch(error){message("alerts-message",error.message,true);}
+  finally{button.disabled=false;}
+};
+document.querySelector('[data-tab="alerts"]').addEventListener("click",loadAlerts);
+
+// ---- Security: the mode in the top bar, the night hours and the household's cars ----
+const MODE_WORDS={home:"home",away:"away",night:"night",off:"off"};
+let securityPlates=[];
+function showMode(s){
+  if(s.load_warning)message("security-message",String(s.load_warning),true);
+  $("mode-select").value=s.mode;
+  $("mode-auto").textContent=s.automatic?`→ ${MODE_WORDS[s.effective]} (schedule)`:"";
+  $("mode-chip").classList.toggle("armed",s.effective==="away"||s.effective==="night");
+  $("mode-chip").classList.remove("hidden");
+}
+async function refreshMode(){
+  try{showMode(await dashboardRequest("/api/security"));}
+  catch(_){$("mode-chip").classList.add("hidden");}  // not the owner: the mode is theirs alone
+}
+$("mode-select").onchange=async()=>{
+  const select=$("mode-select");select.disabled=true;
+  try{showMode(await dashboardRequest("/api/security/mode","POST",{mode:select.value}));}
+  catch(error){alert(error.message);refreshMode();}
+  finally{select.disabled=false;}
+};
+authReady.then(()=>{refreshMode();setInterval(refreshMode,60000);}).catch(()=>{});
+
+function showPlates(){
+  const box=$("sec-plates");box.replaceChildren();
+  if(!securityPlates.length){box.textContent="None yet.";return;}
+  securityPlates.forEach((plate,index)=>{
+    const row=document.createElement("div");row.className="al-channel";
+    const text=document.createElement("span");text.textContent=plate.name?`${plate.plate} — ${plate.name}`:plate.plate;
+    const remove=document.createElement("button");remove.type="button";remove.textContent="Remove";
+    remove.onclick=()=>{securityPlates.splice(index,1);showPlates();};
+    row.append(text,remove);box.append(row);
+  });
+}
+function showSecurity(s){
+  $("sec-schedule").checked=s.schedule;$("sec-night-start").value=s.night_start;$("sec-night-end").value=s.night_end;
+  $("sec-loiter").value=s.loiter_s;$("sec-stopped").value=s.stopped_s;
+  $("sec-briefing").checked=s.briefing;$("sec-briefing-at").value=s.briefing_at;
+  securityPlates=(s.known_plates||[]).map(p=>({...p}));showPlates();showMode(s);
+}
+
+// The morning report (ai/briefing.py): the latest on the Live tab, a fresh one on request.
+function showReport(report,fresh){
+  const meta=report&&report.metadata;
+  if(!meta){$("report-panel").classList.add("hidden");return;}
+  $("report-title").textContent=meta.title;
+  const when=new Date(report.started_wall_ms);
+  $("report-when").textContent=(fresh?"now · ":"")+when.toLocaleString([],{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+  $("report-lines").replaceChildren(...(meta.lines||[]).map(line=>{const d=document.createElement("div");d.textContent=line;return d;}));
+  $("report-panel").classList.remove("hidden");
+}
+async function loadReport(){
+  try{showReport((await dashboardRequest("/api/security/briefing")).report,false);}
+  catch(_){$("report-panel").classList.add("hidden");}  // the owner's alone
+}
+$("report-now").onclick=async event=>{
+  const button=event.currentTarget;button.disabled=true;
+  try{showReport((await dashboardRequest("/api/security/briefing","POST")).report,true);}
+  catch(error){alert(error.message);}
+  finally{button.disabled=false;}
+};
+authReady.then(async()=>{
+  await loadReport();
+  // Nothing sent yet (a new install, before seven): offer one at once instead of an empty space.
+  if($("report-panel").classList.contains("hidden")){
+    try{await dashboardRequest("/api/security");$("report-title").textContent="No report yet";
+      $("report-lines").replaceChildren();$("report-when").textContent="";$("report-panel").classList.remove("hidden");}catch(_){}
+  }
+}).catch(()=>{});
+async function loadSecurity(){
+  message("security-message","");
+  try{showSecurity(await dashboardRequest("/api/security"));}
+  catch(error){message("security-message",error.status===403?"Security settings are available to the owner only.":error.message,true);}
+}
+$("sec-plate-add").onclick=()=>{
+  const plate=$("sec-plate").value.toUpperCase().replace(/[^0-9A-ZА-Я]/g,"");
+  if(plate.length<2){message("security-message","The plate is too short.",true);return;}
+  securityPlates.push({plate,name:$("sec-plate-name").value.trim()});
+  $("sec-plate").value="";$("sec-plate-name").value="";showPlates();
+};
+$("security-form").onsubmit=async event=>{
+  event.preventDefault();const button=$("sec-save");button.disabled=true;
+  const patch={schedule:$("sec-schedule").checked,night_start:$("sec-night-start").value,
+    night_end:$("sec-night-end").value,loiter_s:Number($("sec-loiter").value),
+    stopped_s:Number($("sec-stopped").value),known_plates:securityPlates,
+    briefing:$("sec-briefing").checked,briefing_at:$("sec-briefing-at").value};
+  try{showSecurity(await dashboardRequest("/api/security","PATCH",patch));message("security-message","Saved and applied — no restart needed.");}
+  catch(error){message("security-message",error.message,true);}
+  finally{button.disabled=false;}
+};
+document.querySelector('[data-tab="alerts"]').addEventListener("click",loadSecurity);
+
+// ---- Named access links: permanent until administrator revocation ----
+let phoneSettings=null;
+let lastLink=null;
+const connectionNames={internet:"Internet cameras",lan:"Local network",control:"Cloudflare control"};
+async function refreshNetwork(){
+  try{
+    phoneSettings=await dashboardRequest("/api/network");
+    const remote=phoneSettings.remote||{};
+    const tunnel=phoneSettings.tunnel||{};
+    $("remote-status").textContent=[remote.ready?"Direct HTTPS: cameras available.":"Direct HTTPS is not ready.",tunnel.ready?"Cloudflare: events and control available; video stays local.":"Cloudflare is not ready."].join(" ");
+    $("lan-enable").disabled=!phoneSettings.local||phoneSettings.enabled;
+    $("lan-disable").disabled=!phoneSettings.local||!phoneSettings.enabled;
+    $("lan-details").textContent=phoneSettings.enabled?"Enabled: devices on the local network can connect.":"Disabled.";
+    const select=$("access-link-connection");
+    const previous=select.value;
+    select.replaceChildren();
+    for(const [value,text,ready] of [["internet","Internet — cameras",remote.ready],["lan","Local network — cameras",phoneSettings.enabled&&phoneSettings.addresses?.length],["control","Cloudflare — events and control",tunnel.ready]]){
+      const option=document.createElement("option");option.value=value;option.textContent=text;option.disabled=!ready;select.append(option);
+    }
+    const available=Array.from(select.options).filter(option=>!option.disabled);
+    select.value=available.some(option=>option.value===previous)?previous:(available[0]?.value||"");
+    $("access-link-address").replaceChildren();
+    for(const address of phoneSettings.addresses||[]){const option=document.createElement("option");option.value=address.address;option.textContent=`${address.address} — ${address.interface}`;$("access-link-address").append(option);}
+    $("access-link-new").disabled=!phoneSettings.local||!phoneSettings.owner||!available.length;
+    $("access-link-owner").disabled=!phoneSettings.local||!phoneSettings.owner;
+    updateLinkConnection();
+  }catch(error){message("lan-message",error.message,true);}
+}
+function updateLinkConnection(){
+  const connection=$("access-link-connection").value;
+  $("access-link-address-row").classList.toggle("hidden",connection!=="lan");
+  $("access-link-help").textContent=connection==="control"?"A stable Cloudflare address for events and control. This connection does not carry camera video.":connection==="lan"?"This link works on your local network. Keep the computer's local address unchanged.":"Encrypted camera access over the Internet. Some home routers cannot open their public address from inside the home network.";
+}
+$("access-link-connection").onchange=updateLinkConnection;
+async function setNetwork(enabled){
+  $("lan-enable").disabled=true;$("lan-disable").disabled=true;message("lan-message","Confirm the Windows prompt to change the firewall rule. The cameras keep running.");
+  try{await dashboardRequest("/api/network","POST",{enabled});message("lan-message","Setting saved. Reconnecting the interface…");
+    await new Promise(resolve=>setTimeout(resolve,4000));await refreshNetwork();message("lan-message","Setting applied.");
+  }catch(error){message("lan-message",error.message,true);await refreshNetwork();}
+}
+$("lan-enable").onclick=()=>setNetwork(true);$("lan-disable").onclick=()=>setNetwork(false);
+function whenText(value){
+  if(!value)return "never";
+  const d=new Date(value*1000);
+  return d.toLocaleDateString()+" "+d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+}
+async function refreshDevices(){
+  const box=$("device-list");
+  if(!box)return;
+  try{
+    const res=await dashboardRequest("/api/network/tokens");
+    box.replaceChildren();
+    if(!res.devices.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="No access links issued yet.";box.append(empty);return;}
+    for(const device of res.devices){
+      const row=document.createElement("div");row.className="panel device-row";
+      const info=document.createElement("div");
+      const name=document.createElement("strong");name.textContent=device.name+(device.owner?" — administrator":" — view only");
+      const dates=document.createElement("p");dates.className="muted";dates.textContent=`${connectionNames[device.connection]||"Existing connection"} · issued ${whenText(device.created)} · last seen ${whenText(device.last_seen)} · ${device.expires?"expires "+whenText(device.expires):"no expiry"}`;
+      info.append(name,dates);
+      const revoke=document.createElement("button");revoke.className="danger";revoke.textContent="Revoke";
+      revoke.onclick=async()=>{
+        if(!confirm(`Revoke "${device.name}"? Their link and active sessions will stop working.`))return;
+        revoke.disabled=true;
+        try{
+          await dashboardRequest(`/api/network/tokens/${encodeURIComponent(device.id)}`,"DELETE");
+          if(lastLink?.id===device.id){lastLink=null;$("access-link-url").value="";$("access-link-result").classList.add("hidden");}
+          message("lan-message",`"${device.name}" revoked. Other links keep working.`);
+          await refreshDevices();
+        }catch(error){message("lan-message",error.message,true);revoke.disabled=false;}
+      };
+      row.append(info,revoke);box.append(row);
+    }
+  }catch(error){box.replaceChildren();message("lan-message",error.message,true);}
+}
+$("access-link-form").onsubmit=async event=>{
+  event.preventDefault();const button=$("access-link-new");button.disabled=true;message("lan-message","");
+  try{
+    const connection=$("access-link-connection").value;
+    lastLink=await dashboardRequest("/api/network/links","POST",{name:$("access-link-name").value.trim(),connection,address:connection==="lan"?$("access-link-address").value:"",owner:$("access-link-owner").checked});
+    $("access-link-label").textContent=`${lastLink.name} — ${connectionNames[lastLink.connection]}`;
+    $("access-link-url").value=lastLink.url;$("access-link-result").classList.remove("hidden");
+    message("lan-message",lastLink.access==="admin"?"Administrator link created for your own device. This grants full administrator rights.":"Personal view-only link created. It stays valid until you revoke it.");
+    await refreshDevices();
+  }catch(error){message("lan-message",error.message,true);}
+  finally{button.disabled=!phoneSettings?.local||!phoneSettings?.owner;}
+};
+$("access-link-copy").onclick=async()=>{
+  if(!lastLink)return;
+  try{
+    if(window.gorgonaDesktop?.copyAccessLink){if(!await window.gorgonaDesktop.copyAccessLink(lastLink.url))throw new Error("Copy rejected");}
+    else await navigator.clipboard.writeText(lastLink.url);
+    message("lan-message","Link copied.");
+  }catch(_){$("access-link-url").focus();$("access-link-url").select();message("lan-message","Select and copy the link with Ctrl+C or your device's Copy command.");}
+};
+document.querySelector('[data-tab="phone"]').addEventListener("click",()=>{refreshNetwork();refreshDevices();});
+
+// ---- Web Push notifications ----
+function urlBase64ToUint8Array(base64String){
+  const padding="=".repeat((4-base64String.length%4)%4);
+  const base64=(base64String+"=".repeat((4-base64String.length%4)%4)).replace(/-/g,"+").replace(/_/g,"/");
+  const raw=atob(base64);
+  const out=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+  return out;
+}
+
+async function initPush(){
+  const statusEl=$("push-status");
+  const enableBtn=$("push-enable");
+  const disableBtn=$("push-disable");
+
+  // On an iPhone, notifications exist only for a web app added to the Home Screen: Safari tabs
+  // have no PushManager at all. Saying "not supported" there is wrong and unhelpful.
+  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)
+    ||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  const installed=window.navigator.standalone===true
+    ||window.matchMedia("(display-mode: standalone)").matches;
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)){
+    if(appleMobile&&!installed){
+      statusEl.replaceChildren();
+      for(const line of [
+        "On iPhone and iPad notifications arrive only from the app on the Home Screen.",
+        "1. Tap Share — the square with an up arrow at the bottom of Safari.",
+        "2. Choose \"Add to Home Screen\" and confirm.",
+        "3. Open GORGONA from the new icon on the Home Screen.",
+        "4. Go back to the Phone tab and tap \"Enable notifications\".",
+      ]){
+        const p=document.createElement("p");
+        p.className="field-help";
+        p.textContent=line;
+        statusEl.append(p);
+      }
+    }else{
+      statusEl.textContent="This browser does not support push notifications.";
+    }
+    return;
+  }
+  if(location.protocol!=="https:"&&location.hostname!=="localhost"&&location.hostname!=="127.0.0.1"){
+    statusEl.textContent="Push notifications need HTTPS. Use direct Internet access.";
+    return;
+  }
+
+  try{
+    // Older builds registered the worker under /static/; replace those so one worker,
+    // scoped to the whole dashboard, handles the notifications.
+    for(const old of await navigator.serviceWorker.getRegistrations()){
+      if(old.scope.includes("/static/"))await old.unregister();
+    }
+    const reg=await navigator.serviceWorker.register("/sw.js",{scope:"/"});
+    const sub=await reg.pushManager.getSubscription();
+    if(sub){
+      try{
+        await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());
+        statusEl.textContent="Notifications enabled.";
+      }catch(_){
+        statusEl.textContent="Registration failed. Retry to enable notifications.";
+        enableBtn.disabled=false;
+      }
+      disableBtn.disabled=false;
+    }else{
+      statusEl.textContent="Notifications are not active. Press the button to enable them.";
+      enableBtn.disabled=false;
+    }
+  }catch(e){
+    statusEl.textContent="Service Worker registration failed: "+e.message;
+    return;
+  }
+
+  enableBtn.onclick=async()=>{
+    enableBtn.disabled=true;
+    try{
+      const vapidResp=await dashboardRequest("/api/push/vapid-key");
+      const key=urlBase64ToUint8Array(vapidResp.publicKey);
+      const reg=await navigator.serviceWorker.ready;
+      const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());
+      statusEl.textContent="Notifications enabled.";
+      message("push-message","Push notifications enabled. You will be alerted about detected events.");
+      disableBtn.disabled=false;
+    }catch(e){
+      if(e.name==="NotAllowedError"){
+        statusEl.textContent="Notification permission was denied in the browser settings.";
+      }else{
+        message("push-message","Subscription failed: "+e.message,true);
+      }
+      enableBtn.disabled=false;
+    }
+  };
+
+  disableBtn.onclick=async()=>{
+    disableBtn.disabled=true;
+    try{
+      const reg=await navigator.serviceWorker.ready;
+      const sub=await reg.pushManager.getSubscription();
+      if(sub){
+        await dashboardRequest("/api/push/unsubscribe","POST",{endpoint:sub.endpoint});
+        await sub.unsubscribe();
+      }
+      statusEl.textContent="Notifications disabled.";
+      message("push-message","Push notifications disabled.");
+      enableBtn.disabled=false;
+    }catch(e){
+      message("push-message","Unsubscribe failed: "+e.message,true);
+      disableBtn.disabled=false;
+    }
+  };
+}
+
+document.querySelector('[data-tab="phone"]').addEventListener("click",()=>initPush(),{once:true});
+
+// A phone with notifications off is told so on the first screen: the switch lives in the Phone
+// tab, which is easy never to open - and on 23 September no phone had ever been subscribed.
+async function pushNudge(){
+  const phone=navigator.maxTouchPoints>0&&window.matchMedia("(pointer:coarse)").matches;
+  if(!phone)return;
+  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)
+    ||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  const installed=window.navigator.standalone===true||window.matchMedia("(display-mode: standalone)").matches;
+  let text="";
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)){
+    if(appleMobile&&!installed)text="To get notifications, add GORGONA to the Home Screen.";
+  }else if(location.protocol!=="https:"){
+    text="Notifications can be enabled when GORGONA is opened over the Internet — on mobile Internet, not the home Wi-Fi.";
+  }else{
+    try{
+      const reg=await navigator.serviceWorker.getRegistration("/");
+      const sub=reg?await reg.pushManager.getSubscription():null;
+      if(sub){await dashboardRequest("/api/push/subscribe","POST",sub.toJSON());return;}
+    }catch(_){}
+    text="🔔 Notifications are off on this phone — you will not hear about events.";
+  }
+  if(!text)return;
+  $("push-nudge-text").textContent=text;
+  $("push-nudge-go").onclick=()=>{showTab("phone");$("push-nudge").classList.add("hidden");};
+  $("push-nudge").classList.remove("hidden");
+}
+authReady.then(()=>pushNudge()).catch(()=>{});

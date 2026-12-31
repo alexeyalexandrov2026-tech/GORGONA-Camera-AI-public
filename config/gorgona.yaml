@@ -1,0 +1,31 @@
+# Set up your cameras in the dashboard. Credentials are stored separately in config/.env.
+cameras: []
+ai:
+  model_path: models/yolo11s.onnx
+  batch_model_path: models/yolo11s_b5.onnx
+  fallback_model_path: models/yolov8n.onnx
+  providers: [directml, cpu]
+  max_infer_fps: 4
+  motion_gated: false
+  person_conf_threshold: 0.25
+  human_parts_enabled: true
+  human_parts_interval_s: 1
+events:
+  person_min_confidence: 0.30
+  person_confirm_frames: 2
+  # Wind/foliage makes unclassified motion clips noisy; AI object events remain active.
+  record_motion: false
+  motion_cooldown_s: 120
+motion:
+  sensitivity: high
+alerts:
+  min_confidence: 0.30
+storage:
+  data_dir: data
+  max_disk_gb: 15
+  min_free_gb: 5
+dashboard:
+  host: 127.0.0.1
+  port: 8765
+  allow_write_api: true
+  lan_enabled: false

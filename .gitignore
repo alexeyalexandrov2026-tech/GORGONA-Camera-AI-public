@@ -1,0 +1,80 @@
+# ---- Secrets (NEVER commit) ----
+.env
+config/.env
+*.env
+!*.env.example
+secrets/
+config/private/
+*.secret
+
+# ---- Python runtime (shipped separately, not source) ----
+runtime/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ---- Runtime data / evidence (may contain imagery) ----
+data/
+!data/.gitkeep
+models/*.onnx
+models/*.pt
+models/*.engine
+*.log
+*.pcap
+*.mp4
+*.jpg
+*.jpeg
+*.png
+!src/gorgona/api/static/**/*.png
+!docs/**/*.png
+
+# ---- Cloud feed (cloud/): local tooling, generated page bundle, local secrets ----
+cloud/node_modules/
+cloud/drive-archive-site/node_modules/
+cloud/drive-archive-site/.wrangler/
+cloud/supabase/.temp/
+cloud/worker/.wrangler/
+cloud/worker/.dev.vars
+cloud/relay/.wrangler/
+cloud/relay/.dev.vars
+cloud/worker/public/feed.bundle.js
+
+# ---- Build artifacts ----
+build/
+dist/
+*.spec.bak
+installer/Output/
+third_party/ffmpeg/bin/
+config/*.bak
+config/.env.bak
+config/*.tmp*
+
+# ---- OS / editor ----
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
+.vscode/
+.wrangler/
+node_modules/
+*.pcapng
+third_party/cloudflared/
+
+# ---- Research scratch (never shipped; credentials must come from the environment) ----
+scripts/research/**/py32/
+scripts/research/**/*.dll
+scripts/research/**/*.cab
+
+# CI-generated Linux variants of the requirement files
+requirements-linux.txt
+requirements-dev-linux.txt
+coverage.xml
+
+# Your own settings: run with --config config/gorgona.local.yaml
+config/*.local.yaml

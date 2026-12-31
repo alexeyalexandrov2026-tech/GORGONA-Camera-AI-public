@@ -1,0 +1,5 @@
+{
+  "name": "gorgona-camera-archive-info",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-27"
+}

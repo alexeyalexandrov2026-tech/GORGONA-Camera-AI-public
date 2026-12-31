@@ -1,0 +1,40 @@
+# GORGONA runtime dependencies (pinned for reproducible builds).
+# Installed into the private runtime\ interpreter (CPython 3.12.13, x86_64).
+numpy==2.2.6
+opencv-python-headless==4.11.0.86
+onnxruntime-directml==1.20.1; sys_platform == "win32"
+onnxruntime==1.20.1; sys_platform != "win32"
+fastapi==0.141.1
+starlette==1.6.0
+uvicorn==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+PyYAML==6.0.2
+# Round-trip YAML: the dashboard rewrites gorgona.yaml when cameras change, and PyYAML would
+# drop every comment in the file. ruamel preserves comments, key order and formatting.
+ruamel.yaml==0.18.6
+python-dotenv==1.2.3
+requests==2.34.2
+# Security floors for HTTP and OAuth transitive dependencies (migration audit).
+urllib3==2.8.0
+oauthlib==4.0.1  # CVE-2026-49272
+google-auth==2.58.1
+google-auth-oauthlib==1.4.1
+psutil==6.1.1
+nvidia-ml-py==12.560.30
+# Web Push notifications to a paired phone (VAPID signing + delivery).
+pywebpush==2.5.0
+
+# Standard ACME / TLS libraries used by GORGONA's own direct HTTPS listener (no video relay).
+acme==5.8.0
+cryptography==50.0.1
+josepy==2.2.0
+pyOpenSSL==26.4.0
+pyrfc3339==2.1.0
+# Windows toast notifications are emitted via PowerShell + WinRT (no pip dependency needed).
+# GPU inference: DirectML (pinned above), including its CPU execution provider.
+# Number-plate reading (ai/plates.py). Both packages are MIT; installed WITHOUT their onnxruntime
+# extras because onnxruntime-directml above already provides the `onnxruntime` module and a second
+# onnxruntime wheel would overwrite it. Their ONNX weights are downloaded on first use.
+fast-plate-ocr==1.1.0
+open-image-models==0.6.0

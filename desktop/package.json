@@ -1,0 +1,26 @@
+{
+  "name": "gorgona-desktop",
+  "version": "1.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Windows window for the existing local GORGONA monitor",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "smoke:offline": "set GORGONA_DESKTOP_TEST_ORIGIN=http://127.0.0.1:9999&& electron .",
+    "smoke:gateway": "electron test/electron-gateway-smoke.cjs",
+    "smoke:session": "electron test/electron-session-smoke.cjs",
+    "smoke:access-links": "electron test/electron-access-links-smoke.cjs",
+    "test": "node --test test/*.test.cjs",
+    "package:win": "node scripts/package.cjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "electron": "44.12.2"
+  },
+  "overrides": {
+    "glob": "15.0.20",
+    "minimatch": "11.0.31",
+    "semver": "7.8.6"
+  }
+}

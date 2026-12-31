@@ -1,0 +1,14 @@
+# gitleaks configuration: the default rules plus one for hard-coded device logins, which the
+# defaults missed in the 2026-12 audit (byte-string literals such as PWD=b"...").
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hardcoded-device-password"
+description = "Hard-coded password literal (camera/device logins)"
+regex = '''(?i)\b(?:pwd|passwd|password)\s*[:=]\s*b?["']([^"'\s{}<>]{3,})["']'''
+secretGroup = 1
+keywords = ["pwd", "passwd", "password"]
+
+[rules.allowlist]
+paths = ['''^tests/''', '''/test/''', '''\.test\.(mjs|cjs|js)$''']

@@ -1,0 +1,46 @@
+# Demo/self-test configuration: a synthetic camera exercises the whole system without hardware.
+cameras:
+  - id: demo
+    name: Demo Yard
+    kind: synthetic
+    target_fps: 12
+    zones: []
+
+ai:
+  enabled: true
+  model_path: models/yolov8n.onnx
+  providers: [directml, cpu]
+  conf_threshold: 0.35
+  max_infer_fps: 8
+  motion_gated: true
+  read_plates: false  # the optional plate OCR downloads weights on first use
+
+events:
+  confirm_frames: 2
+  cooldown_s: 8
+  pre_event_s: 4
+  post_event_s: 4
+  min_confidence: 0.4
+  offline_seconds: 10
+
+motion:
+  enabled: true
+  sensitivity: high
+  warmup_frames: 12
+
+storage:
+  data_dir: data/demo
+  max_disk_gb: 5
+  min_free_gb: 3
+
+alerts:
+  enabled: false
+  windows: { enabled: false }
+
+netsense:
+  enabled: false
+
+dashboard:
+  host: 127.0.0.1
+  port: 8766
+  allow_write_api: false

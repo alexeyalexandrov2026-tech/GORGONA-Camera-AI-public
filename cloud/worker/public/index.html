@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GORGONA — event feed</title>
+  <link rel="stylesheet" href="/feed.css">
+  <script type="module" src="/feed.bundle.js"></script>
+</head>
+<body>
+  <header>
+    <h1>GORGONA <span>event feed</span></h1>
+    <div id="who" hidden><a id="control" hidden rel="noopener">Home dashboard</a>
+      <span id="who-email"></span> <button id="sign-out" type="button">Sign out</button></div>
+  </header>
+
+  <main>
+    <section id="signin" hidden>
+      <h2>Sign in</h2>
+      <p>Enter your email: you will get a message with a sign-in link. The home owner decides what you can see.</p>
+      <form id="signin-form">
+        <input id="email" type="email" autocomplete="email" required placeholder="you@example.org">
+        <button type="submit">Send the email</button>
+      </form>
+      <form id="code-form" hidden>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}"
+               placeholder="Code from the email">
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="signin-note" class="note"></p>
+    </section>
+
+    <section id="feed" hidden>
+      <div class="bar">
+        <select id="site" aria-label="Site"></select>
+        <select id="camera" aria-label="Camera"><option value="">All cameras</option></select>
+        <label><input id="threats" type="checkbox"> Threats only</label>
+        <span id="live" class="live off" title="Live update connection">●</span>
+      </div>
+      <p id="node" class="note"></p>
+      <p class="note">This feed shows event details only. The gateway processes video locally.
+        Optional Google Drive archiving can upload images and recordings. With owner consent,
+        individual review crops and notes can also be sent to the cloud.</p>
+      <button type="button" id="latest" hidden>Back to latest events</button>
+      <ol id="events"></ol>
+      <button type="button" id="older" hidden>Older events</button>
+      <p id="empty" class="note" hidden>No events yet.</p>
+    </section>
+
+    <p id="problem" class="problem" hidden></p>
+  </main>
+</body>
+</html>

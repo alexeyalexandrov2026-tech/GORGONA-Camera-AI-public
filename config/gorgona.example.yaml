@@ -1,0 +1,94 @@
+# Example: a five-camera NVR setup. Copy to config/gorgona.yaml and change the hosts.
+# Addresses are documentation addresses (RFC 5737); replace them with your recorder's.
+# lan_enabled stays false until you set a dashboard key and want phone access on the LAN.
+cameras:
+- id: backyard
+  name: Backyard (pool)
+  kind: hd_vendor
+  host: 192.0.2.10
+  control_port: 6001
+  stream_port: 6002
+  http_port: 80
+  channel: 0
+  stream: sub
+  target_fps: 8
+  zones: []
+- id: sideyard
+  name: Side Yard
+  kind: hd_vendor
+  host: 192.0.2.10
+  control_port: 6001
+  stream_port: 6002
+  http_port: 80
+  channel: 2
+  stream: sub
+  target_fps: 8
+  zones: []
+- id: driveway
+  name: Driveway
+  kind: hd_vendor
+  host: 192.0.2.10
+  control_port: 6001
+  stream_port: 6002
+  http_port: 80
+  channel: 3
+  stream: sub
+  target_fps: 8
+  zones: []
+- id: deck
+  name: Deck
+  kind: hd_vendor
+  host: 192.0.2.10
+  control_port: 6001
+  stream_port: 6002
+  http_port: 80
+  channel: 4
+  stream: sub
+  target_fps: 8
+  zones: []
+- id: garden
+  name: Garden
+  kind: hd_vendor
+  host: 192.0.2.10
+  control_port: 6001
+  stream_port: 6002
+  http_port: 80
+  channel: 6
+  stream: sub
+  target_fps: 8
+  zones: []
+ai:
+  enabled: true
+  model_path: models/yolov8n.onnx
+  providers:
+  - directml
+  - cpu
+  conf_threshold: 0.35
+  max_infer_fps: 2
+  motion_gated: true
+motion:
+  enabled: true
+  sensitivity: medium
+events:
+  confirm_frames: 3
+  cooldown_s: 30
+  pre_event_s: 10
+  post_event_s: 10
+storage:
+  data_dir: data
+  max_disk_gb: 15
+  min_free_gb: 5
+  google_drive_upload_enabled: false
+  google_drive_upload_existing: false
+alerts:
+  enabled: true
+  windows:
+    enabled: true
+    min_severity: high
+  telegram:
+    enabled: false
+    min_severity: high
+dashboard:
+  host: 127.0.0.1
+  port: 8765
+  lan_enabled: false

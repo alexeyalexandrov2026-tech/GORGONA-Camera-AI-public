@@ -1,0 +1,28 @@
+# GORGONA feed Worker. Deploy from cloud/: npm install, npx wrangler login, npm run deploy.
+name = "gorgona-feed"
+main = "src/index.js"
+compatibility_date = "2026-08-01"
+workers_dev = true
+
+# The feed page's script is bundled with supabase-js before every dev/deploy, so the page loads
+# nothing from a third-party CDN. Wrangler runs this in its own working directory: start it from
+# cloud/worker (npm run dev / npm run deploy do).
+[build]
+command = "node build-feed.mjs"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+# Public by design (RLS decides what a signed-in user reads): the project address and its
+# publishable key - set both values for your deployment.
+SUPABASE_URL = ""
+SUPABASE_PUBLISHABLE_KEY = ""
+# The house's panel through the Cloudflare Tunnel, linked from the feed (optional).
+CONTROL_URL = ""
+
+# No secret key of the database lives here or in the Worker's secrets: the database checks the
+# node credential itself (gorgona_node_ingest). One optional secret, an early allowlist:
+#   npx wrangler secret put NODE_KEYS              {"<fingerprint>": "<node_id>"}
+# <fingerprint> is printed by `gorgona cloud-token` on the PC; <node_id> by gorgona_setup_site().

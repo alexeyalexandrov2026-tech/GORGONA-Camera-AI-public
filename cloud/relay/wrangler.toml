@@ -1,0 +1,28 @@
+# GORGONA relay: the house panel over port 443 when the Cloudflare Tunnel cannot connect.
+# Deploy from cloud/relay: npx wrangler deploy. The PC side is tunnel.relay_url in gorgona.yaml.
+name = "gorgona-relay"
+main = "src/index.js"
+compatibility_date = "2026-08-01"
+# The PC connects to <name>.<account>.workers.dev/v1/relay/connect; nothing else is served there.
+workers_dev = true
+preview_urls = false
+
+# In front of the panel's hostname. Requests still go through the tunnel first; only a 530 from
+# Cloudflare (the tunnel has no connector) sends them over the PC's own connection.
+# Add a route for your own domain before deploying.
+
+[vars]
+PUBLIC_HOST = ""
+
+# The PC's connection and the requests waiting for its answers. Nothing is stored in it.
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+# One secret, required (without it nobody may connect): the node allowlist, as for the feed.
+#   npx wrangler secret put NODE_KEYS              {"<fingerprint>": "<node_id>"}
+# <fingerprint> is printed by `gorgona cloud-token` on the PC; it is a digest, not the credential.

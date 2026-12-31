@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="theme-color" content="#1a73e8"/>
+<link rel="manifest" id="app-manifest" href="/manifest.webmanifest"/>
+<link rel="apple-touch-icon" href="/static/icon-192.png"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="GORGONA"/>
+<title>GORGONA — Camera Monitor</title>
+<link rel="stylesheet" href="/static/dashboard.css"/>
+<link rel="stylesheet" href="/static/manage.css"/>
+</head>
+<body>
+<div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title"><div class="welcome-card"><svg class="welcome-logo" viewBox="0 0 120 120" role="img" aria-label="GORGONA One AI"><circle cx="60" cy="60" r="55" fill="none" stroke="#4da3ff" stroke-width="1.5"/><circle cx="60" cy="60" r="46" fill="none" stroke="#2e3a4b" stroke-width="1"/><g stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M60 5v9"/><path d="M60 106v9"/><path d="M5 60h9"/><path d="M106 60h9"/></g><path d="M74 44a20 20 0 1 0 6 16v-3H64" fill="none" stroke="#e6ebf2" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg><h1 id="welcome-title">Welcome to GORGONA One AI</h1><p class="tagline">Intelligent 24/7 video surveillance</p><div class="rule"></div><p class="credits">Created by <strong>GORGONA One AI</strong><br><strong>Alexey AAA Logistics LLC</strong> &middot; Florida, USA<br>CEO <strong>Alexey A. Alexandrov</strong></p><button id="welcome-enter" type="button">ENTER</button></div></div>
+<div class="topbar">
+  <div class="brand">GORG<span>O</span>NA</div>
+  <div class="chips" id="chips">
+    <div class="chip"><span class="dot off" id="d-mon"></span>MONITORING</div>
+    <div class="chip"><span class="dot off" id="d-ai"></span>AI</div>
+    <div class="chip"><span class="dot off" id="d-cam"></span>CAMERA</div>
+    <div class="chip"><span class="dot off" id="d-rec"></span><span id="rec-label">CHECKING</span></div>
+  </div>
+  <div class="spacer"></div>
+  <label class="chip mode-chip hidden" id="mode-chip" title="Security mode">🛡
+    <select id="mode-select" aria-label="Security mode">
+      <option value="home">Home</option><option value="away">Away</option>
+      <option value="night">Night</option><option value="off">Off</option></select>
+    <span id="mode-auto" class="muted"></span></label>
+  <div class="chip" id="gpu-chip">GPU —</div>
+  <div class="chip" id="cpu-chip">CPU —</div>
+  <div class="chip" id="up-chip">up —</div>
+  <div class="clock" id="clock">--:--:--</div>
+</div>
+<nav id="nav">
+  <button data-tab="live" class="active">Live</button>
+  <button data-tab="events">Events</button>
+  <button data-tab="cameras">Cameras</button>
+  <button data-tab="phone">Phone</button>
+  <button data-tab="system">System</button>
+  <button data-tab="alerts">Alerts</button>
+  <button data-tab="storage">Storage</button>
+</nav>
+<div id="attn-banner" class="attn hidden" role="status"></div>
+<div id="push-nudge" class="attn nudge hidden" role="status"><span id="push-nudge-text"></span> <button id="push-nudge-go">Set up</button></div>
+<main>
+  <div id="setup-welcome" class="panel hidden"><h2>Set up GORGONA</h2><p>Connect your first camera: enter the NVR address, user name and password, test the video and save. Everything runs on this computer.</p><button class="primary" data-add-camera>Connect the first camera</button></div>
+  <section id="tab-live">
+    <div class="grid cams" id="cam-grid"></div>
+    <div class="panel report hidden u-1" id="report-panel">
+      <h3><span id="report-title">Overnight report</span> <span class="muted" id="report-when"></span>
+        <button class="u-2" id="report-now" type="button">Report now</button></h3>
+      <div id="report-lines" class="report-lines"></div>
+    </div>
+    <div class="panel u-1">
+      <h3>Live event timeline</h3>
+      <div class="feed" id="live-feed"><div class="empty">Waiting for events…</div></div>
+    </div>
+  </section>
+
+  <section id="tab-events" class="hidden">
+    <div class="filters">
+      <input class="u-3" type="search" id="f-q" maxlength="200"
+        placeholder="Search: red car in the driveway yesterday · person in the backyard at night · 93TGCY"/>
+      <select id="f-cam"><option value="">All cameras</option></select>
+      <select id="f-type"><option value="">All types</option></select>
+      <select id="f-sev"><option value="">All severities</option>
+        <option value="info">Info</option><option value="warning">Warning</option>
+        <option value="high">High</option><option value="critical">Critical</option></select>
+      <input type="date" id="f-day"/>
+      <label class="muted u-4">min conf
+        <input class="u-5" type="range" id="f-conf" min="0" max="1" step="0.05" value="0"></label>
+      <label class="muted u-4"><input type="checkbox" id="f-threat"/> Threats only</label>
+      <button class="u-6" id="ev-refresh" type="button">Refresh</button>
+    </div>
+    <div id="ev-search-hint" class="muted u-7" role="status"></div>
+    <details id="correction-queue" class="panel hidden u-8">
+      <summary id="correction-queue-title">AI corrections awaiting review</summary>
+      <div id="correction-queue-list"></div>
+    </details>
+    <div class="panel"><div class="feed" id="events-list"></div>
+      <div class="toolbar"><button id="ev-prev" disabled>Previous</button>
+      <span id="ev-range" role="status"></span><button id="ev-next" disabled>Next</button></div></div>
+    <details id="supp-panel" class="panel hidden u-9">
+      <summary>Silenced places — marked as false alarms</summary>
+      <p class="muted u-10">Nothing of the same kind is reported at these places. Watch a place again if it was a mistake.</p>
+      <div id="supp-list"></div>
+    </details>
+  </section>
+
+  <section id="tab-cameras" class="hidden"><div class="toolbar"><h2>Cameras</h2><button class="primary" data-add-camera>Add camera</button></div><div id="camera-message" class="notice" role="status"></div><div class="grid" id="camera-list"></div><div class="grid" id="cam-info"></div></section>
+  <section id="tab-phone" class="hidden">
+    <div class="panel cam-settings access-link-panel">
+      <h2>Access links</h2>
+      <p>Create one personal link per person and connection. Links have no expiry; only an administrator can revoke them. Recipients have view-only access.</p>
+      <form id="access-link-form">
+        <div class="form-grid">
+          <label>Person or device <input id="access-link-name" maxlength="60" required autocomplete="off" placeholder="e.g. Alex's phone"/></label>
+          <label>Connection <select id="access-link-connection" required></select></label>
+          <label id="access-link-address-row" class="hidden">Local address <select id="access-link-address"></select></label>
+          <label class="check wide"><input type="checkbox" id="access-link-owner"/>My own device — administrator access</label>
+        </div>
+        <p id="access-link-help" class="field-help"></p>
+        <button id="access-link-new" class="primary" type="submit" disabled>Create link</button>
+      </form>
+      <div id="access-link-result" class="access-link-result hidden">
+        <label id="access-link-label" for="access-link-url">Personal access link</label>
+        <input id="access-link-url" class="token-field" readonly autocomplete="off" spellcheck="false"/>
+        <div class="toolbar"><button id="access-link-copy">Copy link</button></div>
+        <p class="field-help">Save or send this link now. For security, it is shown only when created. It remains valid until revoked.</p>
+      </div>
+      <div id="lan-message" class="notice" role="status"></div>
+    </div>
+    <details class="panel cam-settings phone-more" open>
+      <summary>Issued access links</summary>
+      <p class="field-help">Revoke a person's link to end their access and active sessions. Other people keep access.</p>
+      <div id="device-list"></div>
+      <h3>Over the Internet</h3><p id="remote-status" role="status">Checking status…</p>
+      <div id="lan-section"><h3>Local network</h3><p id="lan-details"></p><div class="toolbar"><button id="lan-enable">Enable local access</button><button id="lan-disable">Disable</button></div></div>
+    </details>
+    <div id="push-panel" class="panel cam-settings"><h2>Push notifications</h2><p>Get instant notifications when events are detected, even with the screen locked.</p><p id="push-status" class="muted">Checking support…</p><div class="toolbar"><button id="push-enable" class="primary" disabled>Enable notifications</button><button id="push-disable" disabled>Disable notifications</button></div><div id="push-message" class="notice" role="status"></div></div>
+  </section>
+
+  <section id="tab-system" class="hidden">
+    <div class="panel u-11" id="ns-panel"><h3>Network and power <span class="muted u-12" id="ns-at"></span></h3>
+      <div class="ns-body">
+        <div class="ns-path">Video path: camera → wireless → recorder → router → Wi-Fi → this PC. This shows which link is failing.</div>
+        <div class="ns-tiles" id="ns-tiles"></div>
+        <table class="ns-table" id="ns-cams"></table>
+        <div class="ns-charts" id="ns-charts"></div>
+        <div><div class="ns-path u-13">Incidents in the last 24 hours</div><div id="ns-incidents"></div></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col panel"><h3>Resources</h3><div class="gauges u-14" id="sys-gauges"></div></div>
+      <div class="col panel"><h3>Component health</h3><div class="health" id="sys-health"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-alerts" class="hidden">
+    <form id="alerts-form" class="panel cam-settings">
+      <h2>Notifications</h2>
+      <p class="field-help">When and about what to notify. Phone push is enabled on the Phone tab and always arrives once the phone is subscribed.</p>
+      <div class="form-grid">
+        <label class="check wide"><input type="checkbox" id="al-enabled"/> Notifications enabled</label>
+        <label>Minimum AI confidence: <span id="al-conf-value"></span><input type="range" id="al-conf" min="0" max="1" step="0.05"/></label>
+        <label>Pause between identical alerts, seconds<input type="number" id="al-cooldown" min="0" max="86400" step="5"/></label>
+        <label>People and vehicles — from threat level
+          <select id="al-threat"><option value="none">any</option><option value="low">low</option>
+            <option value="medium">medium</option><option value="high">high</option>
+            <option value="critical">critical only</option></select></label>
+      </div>
+      <p class="field-help">The AI sets the threat level itself: what it is (person, vehicle, animal), where (street, driveway, yard) and which mode the house is in. A passing car by day is "no threat"; a person by the pool at night is "critical".</p>
+      <h3>Quiet hours</h3>
+      <p class="field-help">During quiet hours only critical notifications arrive: a camera went offline, the disk is running out of space.</p>
+      <div class="form-grid">
+        <label class="check wide"><input type="checkbox" id="al-quiet"/> Enable quiet hours</label>
+        <label>From<input type="time" id="al-quiet-start"/></label>
+        <label>To<input type="time" id="al-quiet-end"/></label>
+      </div>
+      <h3>Channels</h3>
+      <p class="field-help">Telegram bot credentials, the mail server and the webhook address are set by hand in config\.env — on purpose they never pass through the dashboard.</p>
+      <div id="al-channels"></div>
+      <h3>Events to notify about</h3>
+      <div id="al-types" class="toolbar al-types"></div>
+      <div id="alerts-message" class="notice" role="status"></div>
+      <div class="dialog-actions"><button type="submit" class="primary" id="al-save">Save</button></div>
+    </form>
+    <form id="security-form" class="panel cam-settings">
+      <h2>Security</h2>
+      <p class="field-help">The mode is switched in the header: "Home", "Away", "Night", "Off". When you leave, choose "Away" — then anyone in the yard counts as a serious threat. In "Off" everything is still recorded, but there are no notifications about people and vehicles.</p>
+      <div class="form-grid">
+        <label class="check wide"><input type="checkbox" id="sec-schedule"/> Night mode on a schedule while "Home" is selected</label>
+        <label>Night from<input type="time" id="sec-night-start"/></label>
+        <label>to<input type="time" id="sec-night-end"/></label>
+        <label>"Loitering" when a person stays in place longer than, seconds<input type="number" id="sec-loiter" min="5" max="600" step="5"/></label>
+        <label>"Vehicle stopped" when it drove in and stays longer than, seconds<input type="number" id="sec-stopped" min="10" max="3600" step="10"/></label>
+        <label class="check wide"><input type="checkbox" id="sec-briefing"/> Morning summary of the night — to the phone and the Live tab</label>
+        <label>Send at<input type="time" id="sec-briefing-at"/></label>
+      </div>
+      <h3>Household vehicles</h3>
+      <p class="field-help">A household plate lowers the threat: "our car arrived" is not an alarm, and neither are the people who came in it. Plates are matched allowing one recognition error.</p>
+      <div id="sec-plates"></div>
+      <div class="toolbar"><input id="sec-plate" maxlength="12" placeholder="Plate, e.g. 93TGCY"/>
+        <input id="sec-plate-name" maxlength="60" placeholder="Whose (optional)"/>
+        <button type="button" id="sec-plate-add">Add</button></div>
+      <div id="security-message" class="notice" role="status"></div>
+      <div class="dialog-actions"><button type="submit" class="primary" id="sec-save">Save</button></div>
+    </form>
+  </section>
+
+  <section id="tab-storage" class="hidden">
+    <div class="panel"><h3>Storage</h3><div class="gauges u-14" id="storage-gauges"></div></div>
+  </section>
+</main>
+<footer class="panel"><a href="/api/source">Source (AGPL-3.0)</a></footer>
+
+<dialog class="modal" id="modal" aria-labelledby="m-title"><div class="box">
+  <div class="hd"><strong id="m-title">Event</strong><button type="button" class="close" id="m-close" autofocus aria-label="Close">×</button></div>
+  <div class="baa" id="m-baa"></div>
+  <div id="m-clip"></div>
+  <div class="kv" id="m-kv"></div>
+  <div class="modal-actions" id="m-actions"></div>
+</div></dialog>
+
+<dialog id="hd-dialog" class="hd-dialog" aria-labelledby="hd-title"><div class="hd-head"><h2 id="hd-title">HD</h2><span id="hd-info" class="hd-info"></span><button id="hd-close" aria-label="Close">✕</button></div><div class="hd-wrap"><video id="hd-video" class="hidden" muted autoplay playsinline></video><canvas id="hd-boxes"></canvas><div id="hd-status" class="hd-status">Connecting to the HD stream…</div></div></dialog>
+<dialog id="login-dialog" aria-labelledby="login-title"><form id="login-form"><h2 id="login-title">Sign in to GORGONA</h2><p id="login-hint">Open the personal access link you were sent, or enter an access token.</p><label>Access token <input id="login-token" type="password" required autocomplete="current-password"/></label><div id="login-error" class="notice" role="alert"></div><div class="dialog-actions"><button class="primary" type="submit">Sign in</button></div></form></dialog>
+<dialog id="camera-dialog" aria-labelledby="camera-dialog-title"><form id="camera-form"><h2 id="camera-dialog-title">Add camera</h2><div class="form-grid">
+<label>Name<input id="cam-name" required maxlength="100"/></label><label>Identifier<input id="cam-id" required pattern="[a-z0-9][a-z0-9_-]{0,63}"/></label>
+<label>Type<select id="cam-kind"><option value="hd_vendor">NVR Anko / HD (6001/6002)</option><option value="rtsp">RTSP</option><option value="mjpeg">MJPEG</option><option value="snapshot">HTTP snapshots</option></select></label><label>IP address / device name<input id="cam-host" required placeholder="192.168.1.100" autocomplete="off"/></label>
+<label>User name<input id="cam-username" autocomplete="off"/></label><label>Password<input id="cam-password" type="password" autocomplete="new-password"/></label>
+<label>Channel (from 1)<input id="cam-channel" type="number" min="1" max="32" required value="1"/></label><label>Stream<select id="cam-stream"><option value="sub">Sub stream — lighter load</option><option value="main">Main stream — more detail</option></select></label>
+<label>Control port<input id="cam-control_port" type="number" min="1" max="65535" required/></label><label>Video port<input id="cam-stream_port" type="number" min="1" max="65535" required/></label>
+<label>Recording rate, frames/s<input id="cam-target_fps" type="number" min="1" max="60" required/></label><label>NVR channels to check<input id="discover-count" type="number" min="1" max="32" value="4"/></label>
+<label class="wide">Stream URL (RTSP / HTTP only)<input id="cam-url" placeholder="rtsp://{user}:{password}@{host}:554/stream"/><span class="field-help">Use {user}, {password}, {host}; the password goes in its own field.</span></label></div>
+<div class="toolbar"><button id="camera-test" type="button">Test video</button><button id="camera-discover" type="button">Find NVR channels</button></div><div id="form-message" class="notice" role="status"></div><div id="discovery-list" class="toolbar"></div><div class="dialog-actions"><button type="button" data-close-dialog="camera-dialog">Cancel</button><button id="camera-save" class="primary" type="submit">Save camera</button></div></form></dialog>
+<dialog id="zone-dialog" aria-labelledby="zone-title"><h2 id="zone-title">Zones</h2><label>Saved zone <select id="zone-select"></select></label><div class="zone-wrap"><img id="zone-image" alt="Camera frame for drawing a zone"/><canvas id="zone-canvas" width="960" height="540" aria-label="Click to add a zone vertex"></canvas></div><p class="field-help">Click the image to mark the vertices, or add coordinates from the keyboard.</p><label>Name <input id="zone-name"/></label><label>Zone type <select id="zone-kind"><option value="ignore">Do not watch — ignore motion and objects inside</option><option value="include">Watch — monitor here, with its own settings</option></select></label><div id="zone-watch" class="toolbar zone-watch"><label class="check"><input type="checkbox" id="zone-person"/> People</label><label class="check"><input type="checkbox" id="zone-vehicle"/> Vehicles</label><label class="check"><input type="checkbox" id="zone-animal"/> Animals</label><label>Sensitivity <select id="zone-sensitivity"><option value="low">Low — fewer false alarms</option><option value="medium">Normal</option><option value="high">High — miss nothing</option></select></label><label>This place is <select id="zone-role"><option value="">the same as the whole camera</option><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label></div><label>This camera's whole view is <select id="camera-role"><option value="street">street, sidewalk</option><option value="perimeter">perimeter: driveway, front yard</option><option value="entry">entry: door, gate</option><option value="private">private: backyard, pool</option></select></label><p class="field-help">The place sets the threat level: a person in the street is no threat, in the backyard at night a serious one.</p><p class="field-help" id="zone-kind-help"></p><div class="toolbar"><label>X, % <input class="u-15" id="zone-x" type="number" min="0" max="100" value="10"/></label><label>Y, % <input class="u-15" id="zone-y" type="number" min="0" max="100" value="10"/></label><button id="zone-add-point">Add point</button><button id="zone-undo">Undo point</button><button id="zone-clear">Clear outline</button></div><p id="zone-points"></p><div id="zone-message" class="notice" role="status"></div><div class="dialog-actions"><button class="danger" id="zone-delete">Delete zone</button><button data-close-dialog="zone-dialog">Cancel</button><button class="primary" id="zone-save">Save zone</button></div></dialog>
+<script src="/static/manage.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

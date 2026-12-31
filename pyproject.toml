@@ -1,0 +1,85 @@
+[build-system]
+requires = ["setuptools>=84.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gorgona"
+version = "1.1.0"
+description = "GORGONA — 24/7 AI camera monitoring platform for Windows"
+requires-python = ">=3.12"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "Alex" }]
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gorgona = ["api/static/**/*", "py.typed"]
+
+[project.scripts]
+gorgona = "gorgona.cli:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM", "ASYNC", "RUF"]
+ignore = ["B008", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+# Russian words are the whole point of these two files, not look-alike Latin letters.
+"src/gorgona/ai/query_parse.py" = ["RUF001"]
+"tests/test_query_parse.py" = ["RUF001"]
+# The network sensor tells the owner, in Russian, which link a frozen picture lost.
+"src/gorgona/service/netsense.py" = ["RUF001"]
+"tests/test_netsense.py" = ["RUF001"]
+# ...and the supervisor tells the owner, in Russian, that the PC's clock was set.
+"src/gorgona/service/supervisor.py" = ["RUF001"]
+
+[tool.mypy]
+python_version = "3.12"
+# GORGONA ships for Windows only: type-check the Windows branches (winreg, winsound,
+# ctypes.WINFUNCTYPE) on every host, so a Linux CI run and a Windows run agree.
+platform = "win32"
+# The pydantic plugin teaches mypy about BaseModel/Field semantics; without it every
+# `Field(default_factory=SomeModel)` is reported as an incompatible argument type.
+plugins = ["pydantic.mypy"]
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+ignore_missing_imports = true
+mypy_path = "src"
+files = ["src/gorgona"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-ra -q --strict-markers"
+# Environment-bound tests are marked, and tests/conftest.py skips them with a reason where the
+# environment is missing, so a Linux CI run stays meaningful instead of red or silently partial.
+markers = [
+    "windows_only: needs Windows APIs (winreg, job objects, mklink, DXGI, PowerShell)",
+    "requires_models(*names): needs these files under models/ (install artefacts, not in git)",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+branch = true
+source = ["gorgona"]
+
+[tool.coverage.report]
+# Gate on the measured floor so coverage can only go up; raise it as tests are added.
+fail_under = 74
+skip_covered = true

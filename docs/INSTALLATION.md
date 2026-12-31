@@ -1,0 +1,75 @@
+# Installation and release checks
+
+The source version is **1.1.0**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+
+## Installed Windows application
+
+1. Use a verified `GORGONA-Setup-<version>.exe` for Windows x64. Compare the SHA-256 against the independently approved release and verify the Authenticode publisher and timestamp before running it.
+2. The default per-user directory is `%LOCALAPPDATA%\Programs\GORGONA`. The optional scheduled task starts the local monitor at user logon. Administrator approval is separate for optional firewall changes.
+3. Open **GORGONA Camera Monitor** or **GORGONA Dashboard**. Both read `dashboard.port` from the installed configuration and use IPv4 loopback. The default is `http://127.0.0.1:8765/`. Add a camera only when authorized to contact that device. See [Quick start](QUICKSTART.md).
+4. Check the configured streams, inference, saved recordings, recent errors and alert delivery independently. API availability alone does not demonstrate recording health.
+
+From the installation directory, use the bundled interpreter and entry points.
+
+```powershell
+.\runtime\python.exe scripts\run_console.py validate
+.\runtime\python.exe scripts\run_console.py status
+.\runtime\python.exe scripts\run_console.py autostart-status
+```
+
+The corresponding commands `install-autostart` and `uninstall-autostart` change the logon task. `.\runtime\pythonw.exe scripts\run_service.py` launches the guardian. Invoking `probe-camera` contacts a real device.
+
+### Maintenance and recovery
+
+Stop a foreground console with Ctrl+C and wait until finalization completes. For a supported background installation, use the cooperative installation lifecycle from the **verified installation directory**. Setup uses it automatically. For authorized manual maintenance, run `.\runtime\python.exe src\gorgona\service\lifecycle.py prepare .` and check the exit code, process ownership and closed recordings before changing files. On failure stop the maintenance procedure. Never terminate processes selected by partial command line.
+
+After completing maintenance, run `.\runtime\python.exe src\gorgona\service\lifecycle.py finish .`. A previous running monitor must publish a fresh worker heartbeat. A failed restart retains the intent in `.gorgona-install-resume.json` in the configured data directory. Keep the journal and any `.gorgona-install-backup` folder. If program files are incomplete, recover the consistent prior set with the service stopped before retrying `finish`. Do not start another update over a retained backup. Check live evidence after recovery.
+
+`scripts/upgrade_legacy_windows.ps1` targets the historical **1.0.5** package only. For that exact transition, `-Mode Inspect` is read-only. For an interrupted `installing` or `recovery-required` journal, independently check the setup log and installed files first. `-Mode Recover` restores owned startup settings without launching setup again. It refuses an active installer or unfinished backup. Verify the installed version and monitoring separately. Other legacy installations without cooperative shutdown require a separately reviewed maintenance plan.
+
+Windows uninstall retains `config` and `data` by design. Protect these as sensitive operator data.
+
+## Source checkout and offline demonstration
+
+Git contains source and configuration examples. Obtain Python 3.12 x64, FFmpeg and FFprobe separately, and use an isolated development environment. Run from the checkout root.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-runtime.lock
+.\.venv\Scripts\python.exe scripts\run_console.py --config config\gorgona.demo.yaml validate
+.\.venv\Scripts\python.exe scripts\run_console.py --config config\gorgona.demo.yaml run
+```
+
+For an installed application substitute `.\runtime\python.exe` for the virtual environment interpreter. The demo uses one synthetic camera, a read-only local dashboard at `http://127.0.0.1:8766/` and `data/demo`. Network sensing, cloud sync, outbound alerts, plate OCR downloads and camera network connections are disabled. The loader blocks a conflicting live data directory or port. Never point the demo at the monitoring database.
+
+A checkout excludes ONNX weights and `models/sprites/person.png` and `car.png`. Without the sprites the corresponding crossings are absent. Without reviewed detector weights the synthetic stream alone cannot validate AI. Use the matching model registry and approved components for an inference test. Keep pytest and development tools in a separate test environment.
+
+## Building a Windows package
+
+Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12`, Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. Production signing requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
+
+Review a standalone UTF-8 inventory JSON. Its fields are `schema_version` (1), `version`, `commit` and `files`. Each key in `files` is the exact slash-separated installation path under `runtime/`, `models/`, `third_party/` or `desktop/`. Each value must specify `size` in bytes, lowercase `sha256`, `license` and `source`. Verify the inventory digest through an independent approval channel. Include all DLLs, launchers, licenses and the signed Desktop files. Match the model registry by size, digest, stage and license. Registry schema 1 requires unique IDs and documented roles, approvers and evaluations. The configured YOLOv8n and YOLO11s detectors must be active with role `detector`, and YOLO11s batch must be active with role `detector-batch`. The release runtime must match `requirements-runtime.lock` exactly, including any bundled pip. With today's lock, exclude pip from the release interpreter. A missing or extra file stops staging.
+
+For staging alone, pass approved values in the indicated environment variables.
+
+```powershell
+$inputs = @{
+    Version = '1.1.0'
+    BinaryRoot = $env:GORGONA_BINARY_ROOT
+    Inventory = $env:GORGONA_RELEASE_INVENTORY
+    InventorySha256 = $env:GORGONA_INVENTORY_SHA256
+}
+.\scripts\build_installer.ps1 @inputs -SkipCompile
+```
+
+For a separate compile from a clean stage, omit `-SkipCompile`. Use exactly one of `-RcTestMode` or `-LifecycleTestMode` for isolated test builds. For production, first confirm Inno Setup distribution rights, then pass `-InnoLicenseConfirmed -SignerThumbprint $env:GORGONA_SIGNER_SHA1 -TimestampUrl $env:GORGONA_TIMESTAMP_URL`. Only a verified signed installer reaches the final output path. Never distribute an intermediate signing candidate. Test installation, rollback, reboot and uninstall in a disposable Windows environment before distribution.
+
+## Resuming historical media import
+
+Use `scripts/migrate_legacy_google_drive.py --help` for paths and limits. Freeze the legacy tree before starting. Keep the local events tree separate and the data directory with its receipt database outside the source. Preview without `--execute`. A preview always starts at the beginning and writes no progress.
+
+During an authorized transfer, exit 3 means the batch limit was reached. Repeat with the same paths, Drive account and media filter. If one file exceeds the limit, review its size before increasing `--max-bytes`. Exit 2 requires checking arguments, time limits and monitoring health before continuing. If the source changes mid-pass, freeze it again and use `--restart-pass` once to revisit earlier paths. This preserves receipts. Every execution pass checks Drive before reusing an existing receipt. File and byte limits include those checks.
+
+After completing the import, replace `--execute` with `--verify-only` and keep the same paths and filter. Run through all batches until exit 0. This mode checks the receipt and remote metadata, then streams each eligible file back and compares it byte for byte with the frozen source. It has a separate local cursor, performs no uploads and leaves source files intact. It requires the existing receipt database and may refresh the OAuth token. Keep both the token and database outside the legacy tree. If verification fails, retain the source, investigate the failed transfer and restart verification with `--restart-pass` after correcting the problem.
+
+The tool only covers legacy files absent from the local events tree. Check local duplicates, filters and excluded files separately before making any retention decision.

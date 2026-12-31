@@ -1,0 +1,23 @@
+{
+  "name": "gorgona-cloud",
+  "private": true,
+  "type": "module",
+  "description": "GORGONA cloud feed: the Cloudflare Worker and the Supabase schema",
+  "scripts": {
+    "test": "node --test \"supabase/tests/*.test.mjs\" \"worker/test/*.test.mjs\" \"relay/test/*.test.mjs\"",
+    "dev": "cd worker && wrangler dev",
+    "deploy": "cd worker && wrangler deploy",
+    "deploy:relay": "cd relay && wrangler deploy"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.117.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.15",
+    "esbuild": "0.28.2",
+    "wrangler": "4.172.1"
+  },
+  "overrides": {
+    "ws": "8.23.4"
+  }
+}
