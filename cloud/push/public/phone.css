@@ -16,4 +16,5 @@ body:has(#screen:not([hidden])) main{max-width:82rem;padding:1rem}
 body:has(#screen:not([hidden])) :is(h1,main>p,#paste,#stop,footer){display:none}
 #stop{color:#ceebe7;background:transparent;font-size:1rem}
 output{display:block;text-align:center;font-size:2.5rem;font-weight:700;letter-spacing:.14em;margin:1rem 0}
+footer a{color:inherit}
 footer{color:#a3c4be;font-size:.85rem;margin:2rem 0}

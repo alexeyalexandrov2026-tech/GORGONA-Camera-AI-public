@@ -89,6 +89,11 @@ async function prepare() {
     } finally { ui("allow").disabled=false; }
   };
 }
+// Opening a second QR in the same tab changes only the fragment. Start a
+// clean pairing attempt with the new key, just like opening it in a new tab.
+window.addEventListener("hashchange",()=>{
+  if (/^#(?:[\w-]{43}|[\w-]{87})\.[\w-]{87}\.\d{10}$/.test(location.hash)) location.reload();
+});
 ui("load").onclick=()=>{
   try {
     const link=new URL(ui("link").value.trim());
