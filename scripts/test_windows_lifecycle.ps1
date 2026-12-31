@@ -67,15 +67,23 @@ function Invoke-Setup([string]$File, [string]$Phase, [switch]$ExpectRollback) {
     $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/LOG="' + $log + '"'))
     $proc = Start-Process -WindowStyle Hidden -FilePath $File -ArgumentList $params -PassThru
     if ($ExpectRollback) {
-        # Only obstruct the destination once Setup has moved the original into its backup.
+        # The last rename precedes Inno's checksum pass. Wait for the first
+        # replacement file as proof that PrepareToInstall has actually completed.
         $limit = [DateTime]::UtcNow.AddMinutes(4)
         $saved = "$root\.gorgona-install-backup\config\gorgona.demo.yaml"
-        while (!(Test-Path -LiteralPath $saved -PathType Leaf)) {
-            if ($proc.HasExited -or [DateTime]::UtcNow -ge $limit) { throw 'Backup phase was not reached' }
+        $newFile = "$root\desktop\chrome_100_percent.pak"
+        while (!(Test-Path -LiteralPath $saved -PathType Leaf) -or
+               !(Test-Path -LiteralPath $newFile -PathType Leaf)) {
+            if ($proc.HasExited -or [DateTime]::UtcNow -ge $limit) {
+                Select-String -LiteralPath $log -Pattern 'PrepareToInstall|GORGONA lifecycle|Error code|preserv|Cannot verify|Partial backup|Could not restore' |
+                    Select-Object -Last 15 | ForEach-Object { Write-Host $_.Line }
+                Write-Host "Before injection: exited=$($proc.HasExited), backup=$(Test-Path $saved), new=$(Test-Path $newFile)"
+                throw 'Setup did not reach verified file replacement'
+            }
             Start-Sleep -Milliseconds 100
         }
         $null = New-Item -ItemType Directory -Path "$root\config\gorgona.demo.yaml"
-        Write-Host 'PASS injected a blocked file destination after preservation'
+        Write-Host 'PASS injected a blocked file destination during file replacement after verified preservation'
     }
     if (!$proc.WaitForExit(540000)) { throw "$Phase timeout" }
     Write-Host "$Phase exit $($proc.ExitCode)"
