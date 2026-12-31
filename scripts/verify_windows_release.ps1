@@ -1,10 +1,11 @@
-# Read-only acceptance on a clean Windows VM. Obtain both pins independently.
-[CmdletBinding()]
+# Read-only acceptance on a clean Windows VM. Obtain the approved hashes and signer independently.
+[CmdletBinding(DefaultParameterSetName='SetupOnly')]
 param(
     [Parameter(Mandatory)][string]$Setup,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$Sha256,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignerThumbprint,
-    [string]$InstalledRoot
+    [Parameter(Mandatory, ParameterSetName='Installed')][string]$InstalledRoot,
+    [Parameter(Mandatory, ParameterSetName='Installed')][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ManifestSha256
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -40,9 +41,14 @@ if ($PSBoundParameters.ContainsKey('InstalledRoot')) {
     if ($uninstallers.Count -ne 1) { throw 'Expected exactly one installed uninstaller' }
     Assert-Publisher $desktop
     Assert-Publisher $uninstallers[0].FullName
-    $manifest = Get-Content -LiteralPath (Join-Path $root 'source\manifest.json') -Raw | ConvertFrom-Json
+    $inventory = Join-Path $root 'source\manifest.json'
+    if ((Get-FileHash -LiteralPath $inventory).Hash -ine $ManifestSha256) {
+        throw 'Installed manifest differs from the approved inventory'
+    }
+    $manifest = Get-Content -LiteralPath $inventory -Raw -Encoding UTF8 | ConvertFrom-Json
     if ((Get-FileHash -LiteralPath $desktop).Hash -ine $manifest.files.'desktop/GORGONA Desktop.exe' -or
-        $artifact.VersionInfo.ProductVersion -ne $manifest.version) {
+        # Inno pads the PE version field with trailing spaces.
+        $artifact.VersionInfo.ProductVersion.TrimEnd(' ') -cne $manifest.version) {
         throw 'Installed desktop or product version differs from the package'
     }
     $verified += 'desktop','uninstaller'
