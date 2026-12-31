@@ -1,0 +1,37 @@
+name: Windows installer lifecycle
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    if: github.repository == 'alexeyalexandrov2026-tech/GORGONA-Camera-AI-public' && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch pinned installers using expiring private links
+        shell: pwsh
+        env:
+          VM_LINKS: ${{ secrets.VM_VALIDATION_ECED00D }}
+        run: |
+          $links = $env:VM_LINKS | ConvertFrom-Json -AsHashtable
+          foreach ($version in '1.1.0','1.2.0') {
+            try {
+              $url = [Uri]$links[$version]
+              if ($url.Scheme -ne 'https' -or $url.Host -ne 'release-assets.githubusercontent.com') { throw }
+              Invoke-WebRequest -Uri $url -MaximumRedirection 0 -OutFile "$env:RUNNER_TEMP/$version.exe"
+            } catch { throw "Private download failed for $version" }
+          }
+      - name: Verify, install, fault, recover, upgrade and uninstall
+        shell: pwsh
+        env:
+          VM_HOST: ${{ runner.environment }}
+        run: ./scripts/test_windows_lifecycle.ps1
