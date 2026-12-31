@@ -11,7 +11,7 @@ $task = 'GORGONA Camera Monitor'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $hashes = [ordered]@{
     '1.1.0' = 'b77091f5ef6c8929684b8b88f07b9e73447ca7ed0dfd6d33d7b823f7ccebb7ff'
-    '1.2.0' = '9b0a6ec739a8217c44c578d9dec51655f7c61ad261a174fe320bef6d99623325'
+    '1.2.1' = '67563abafa10ad38d7d81aa54c56c3c642abe0333e6bd778346cd705cdb87899'
 }
 function Test-Startup {
     $entry = (Test-Path -LiteralPath $runKey) -and
@@ -30,6 +30,17 @@ function Invoke-Setup([string]$File, [string]$Phase, [switch]$ExpectRollback) {
     $log = "$env:RUNNER_TEMP\$Phase.log"
     $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/LOG="' + $log + '"'))
     $proc = Start-Process -WindowStyle Hidden -FilePath $File -ArgumentList $params -PassThru
+    if ($ExpectRollback) {
+        # Only obstruct the destination once Setup has moved the original into its backup.
+        $limit = [DateTime]::UtcNow.AddMinutes(4)
+        $saved = "$root\.gorgona-install-backup\config\gorgona.demo.yaml"
+        while (!(Test-Path -LiteralPath $saved -PathType Leaf)) {
+            if ($proc.HasExited -or [DateTime]::UtcNow -ge $limit) { throw 'Backup phase was not reached' }
+            Start-Sleep -Milliseconds 100
+        }
+        $null = New-Item -ItemType Directory -Path "$root\config\gorgona.demo.yaml"
+        Write-Host 'PASS injected a blocked file destination after preservation'
+    }
     if (!$proc.WaitForExit(540000)) { throw "$Phase timeout" }
     Write-Host "$Phase exit $($proc.ExitCode)"
     if ($ExpectRollback) {
@@ -47,10 +58,17 @@ function Invoke-Setup([string]$File, [string]$Phase, [switch]$ExpectRollback) {
 }
 function Assert-Payload([string]$Version) {
     if ((Get-ItemPropertyValue -LiteralPath $reg -Name DisplayVersion) -ne $Version) { throw 'Registry version' }
+    $manifestHashes = @{
+        '1.1.0' = '5C0A9DB06F6139C3C27E918D3BA08FB665B89058906E643A98BABF355F4B5455'
+        '1.2.1' = '514EE22D4B1E6B8E89031855F14D98D30E6C90FD76EE0A2A8DD36AC90B6D15F2'
+    }
+    if ((Get-FileHash -LiteralPath "$root\source\manifest.json").Hash -ne $manifestHashes[$Version]) {
+        throw 'Unexpected payload manifest'
+    }
     $inventory = Get-Content "$root\source\manifest.json" -Raw | ConvertFrom-Json -AsHashtable
     $commits = @{
         '1.1.0' = '920db269640d1a8593a05af5c88aa965f0cd3d4c'
-        '1.2.0' = 'f32dc33ae8b591129e30bb946b91527cc9d9a69c'
+        '1.2.1' = 'e06ff8ee93df70a5d943f0e99127b3e06e34d14e'
     }
     if ($inventory.commit -ne $commits[$Version] -or $inventory.version -ne $Version) { throw 'Source revision changed' }
     $count = 0
@@ -90,7 +108,7 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
             $null = Invoke-RestMethod "$url/api/session" -SessionVariable web -TimeoutSec 5 -NoProxy
             $state = Invoke-RestMethod "$url/api/status" -WebSession $web -TimeoutSec 5 -NoProxy
             if ($state.version -ne $Version -or $state.cameras.Count -ne 0) { continue }
-            if ($Version -eq '1.2.0' -and
+            if ($Version -eq '1.2.1' -and
                 (Invoke-WebRequest "$url/" -WebSession $web -TimeoutSec 5 -NoProxy).Content -notmatch 'id="camera-pick"') {
                 throw 'Missing camera wizard'
             }
@@ -104,7 +122,7 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
 }
 
 $base = "$env:RUNNER_TEMP\1.1.0.exe"
-$next = "$env:RUNNER_TEMP\1.2.0.exe"
+$next = "$env:RUNNER_TEMP\1.2.1.exe"
 Invoke-Setup $base 'install'
 Assert-Payload '1.1.0'
 $null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
@@ -112,29 +130,20 @@ $first = Wait-Gateway '1.1.0' 0
 
 $markers = @{}
 $null = New-Item -ItemType Directory -Force -Path "$root\data\clips"
-foreach ($name in 'config\gorgona.yaml','config\.env','data\clips\preserve.test') {
+foreach ($name in 'config\gorgona.yaml','config\.env','data\clips\preserve.test','docs\customer.test','config\customer.test') {
     [IO.File]::AppendAllText("$root\$name", [Environment]::NewLine + '# ' + [guid]::NewGuid() + [Environment]::NewLine)
     $markers[$name] = (Get-FileHash -LiteralPath "$root\$name").Hash
 }
 
-# Force a late write failure after setup has swapped the managed directories.
-$demo = "$root\config\gorgona.demo.yaml"
-Move-Item -LiteralPath $demo -Destination "$demo.hold"
-$null = New-Item -ItemType Directory -Path $demo
-try {
-    Invoke-Setup $next 'fault' -ExpectRollback
-} finally {
-    [IO.Directory]::Delete($demo, $false)
-    Move-Item -LiteralPath "$demo.hold" -Destination $demo
-}
+Invoke-Setup $next 'fault' -ExpectRollback
 Assert-Payload '1.1.0'
 Assert-Data
 $recovered = Wait-Gateway '1.1.0' $first
 Write-Host 'PASS automatic rollback and monitoring recovery'
 Invoke-Setup $next 'upgrade'
-Assert-Payload '1.2.0'
+Assert-Payload '1.2.1'
 Assert-Data
-$updated = Wait-Gateway '1.2.0' $recovered
+$updated = Wait-Gateway '1.2.1' $recovered
 Write-Host 'PASS in-place upgrade and camera wizard'
 Invoke-Setup "$root\unins000.exe" 'uninstall'
 Assert-Data

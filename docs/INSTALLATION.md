@@ -60,6 +60,8 @@ The commercial build additionally requires `scope` equal to `commercial-distribu
 
 Use a CA-issued code-signing certificate with its private key accessible through the current user's Windows certificate store. Confirm the publisher and public trust on a clean machine. Keep signing keys out of the repository and CI. The compiler signs the embedded uninstaller and Setup using the same signer and HTTPS RFC 3161 service. The builder checks the Desktop and Setup signatures and timestamps. On an isolated machine verify the installed Desktop and uninstaller with `signtool verify /pa /all /tw`, compare their signer thumbprints with the approved publisher and reject any warning.
 
+Run `scripts/verify_windows_release.ps1 -Setup $installer -Sha256 $approvedHash -SignerThumbprint $publisher` with the independently approved installer digest and leaf certificate thumbprint on a clean Windows VM with the Windows SDK. After installation, repeat with `-InstalledRoot $installDir` to require both the signed Desktop and uninstaller. This read-only check uses Windows trust policy. A machine with custom trusted roots cannot independently establish public trust.
+
 For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
