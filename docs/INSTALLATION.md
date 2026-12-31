@@ -1,10 +1,10 @@
 # Installation and release checks
 
-The source version is **1.2.2**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+The source version is **1.2.3**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
 
 ## Installed Windows application
 
-1. Use a verified `GORGONA-Setup-<version>.exe` for Windows x64. Compare the SHA-256 against the independently approved release and verify the Authenticode publisher and timestamp before running it.
+1. Use a verified `GORGONA-Setup-<version>.exe` for Windows x64. Compare the SHA-256 against the independently approved release and verify the Authenticode signature using the agreed publisher profile before running it.
 2. The default per-user directory is `%LOCALAPPDATA%\Programs\GORGONA`. The optional scheduled task starts the local monitor at user logon. Administrator approval is separate for optional firewall changes.
 3. Open **GORGONA Camera Monitor** or **GORGONA Dashboard**. Both read `dashboard.port` from the installed configuration and use IPv4 loopback. The default is `http://127.0.0.1:8765/`. Add a camera only when authorized to contact that device. See [Quick start](QUICKSTART.md).
 4. Check the configured streams, inference, saved recordings, recent errors and alert delivery independently. API availability alone does not demonstrate recording health.
@@ -46,7 +46,7 @@ A checkout excludes ONNX weights and `models/sprites/person.png` and `car.png`. 
 
 ## Building a Windows package
 
-Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12` (or pass `-BuildPython` with the absolute path to a separate, trusted CPython 3.12 executable), Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. Production signing requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
+Use a clean, reviewed commit and an unused `build/stage` location. Match the core version, Desktop package version and Git commit. Install build tools separately. The staging helper needs a trusted `py -3.12` (or pass `-BuildPython` with the absolute path to a separate, trusted CPython 3.12 executable), Git and an approved inventory before executing any supplied interpreter. Run the Desktop tests and package the same commit via `npm run package:win` in `desktop`. The default CA signing profile requires the authorized certificate in the user certificate store, `signtool.exe` on PATH, `GORGONA_SIGNER_SHA1` and an approved HTTPS `GORGONA_TIMESTAMP_URL`. Signing contacts the selected timestamp service.
 
 Include the pinned FFmpeg source as `third_party/ffmpeg/source/FFmpeg.tar.gz`,
 the build recipes as `recipes.tar.gz` and their provenance and hashes in `sources.json`.
@@ -58,15 +58,40 @@ Review a standalone UTF-8 inventory JSON. Its fields are `schema_version` (1), `
 
 The commercial build additionally requires `scope` equal to `commercial-distribution`, `status` equal to `approved`, a timezone-aware ISO 8601 `approved_at`, a named `approved_by` and a `rights_review` reference. These are release evidence fields. Their presence cannot establish distribution rights. Obtain the approved digest separately and keep sensitive information out of the inventory, which ships with the product. A field-test inventory is ineligible.
 
-Use a CA-issued code-signing certificate with its private key accessible through the current user's Windows certificate store. Confirm the publisher and public trust on a clean machine. Keep signing keys out of the repository and CI. The compiler signs the embedded uninstaller and Setup using the same signer and HTTPS RFC 3161 service. The builder checks the Desktop and Setup signatures and timestamps. On an isolated machine verify the installed Desktop and uninstaller with `signtool verify /pa /all /tw`, compare their signer thumbprints with the approved publisher and reject any warning.
+For the default profile use a CA-issued code-signing certificate with its private key accessible through the current user's Windows certificate store. Confirm the publisher and public trust on a clean machine. Keep signing keys out of the repository and CI. The compiler signs the embedded uninstaller and Setup using the same signer and HTTPS RFC 3161 service. The builder checks the Desktop and Setup signatures and timestamps. On an isolated machine verify the installed Desktop and uninstaller with `signtool verify /pa /all /tw`, compare their signer thumbprints with the approved publisher and reject any warning.
 
 Run `scripts/verify_windows_release.ps1 -Setup $installer -Sha256 $approvedHash -SignerThumbprint $publisher` with the independently approved installer digest and leaf certificate thumbprint on a clean Windows VM with the Windows SDK. After installation, repeat with `-InstalledRoot $installDir -ManifestSha256 $approvedManifestHash` using the independently approved SHA-256 of `source/manifest.json` to require both the signed Desktop and uninstaller. This read-only check uses Windows trust policy. A machine with custom trusted roots cannot independently establish public trust.
+
+### Direct customer distribution with a pinned publisher
+
+The alternative self-signed profile keeps the customer AppId, gateway, models,
+startup, upgrade and uninstaller. PowerShell 7.4+ on Windows is required for
+verification. Use a dedicated non-exportable RSA code signing certificate in
+CurrentUser/My. Keep the private key on the build machine. Obtain both the
+thumbprint and the SHA-256 of the DER certificate independently of the package.
+
+For Desktop packaging set `GORGONA_SIGNER_SHA1` to the certificate thumbprint,
+`GORGONA_SELF_SIGNED_SHA256` to its SHA-256 and leave `GORGONA_TIMESTAMP_URL`
+unset. Sign Desktop before reviewing the final inventory. Supply the same
+`-SignerThumbprint` and `-SelfSignedSha256` to build_installer.ps1 together
+with the approved commercial inventory, its pinned hash, Inno confirmation
+and explicit version. Omit the timestamp argument for this profile. Never
+combine it with test modes. Setup signs both its own image and uninstaller.
+
+For verification add `-SelfSignedSha256` to the verify_windows_release.ps1
+commands above. The verifier checks CMS, signed PE content, code signing EKU,
+validity period and publisher pin without installing certificates. A valid
+result in this mode establishes integrity under the pin, not public trust
+or a timestamp. Windows may warn or block installation under local policy.
+Do not disable protections or install a trusted root. Obtain a fresh signed
+package before the certificate expires. Reissue under a new authenticated
+pin if the key is lost or the signing machine changes.
 
 For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
 $inputs = @{
-    Version = '1.2.2'
+    Version = '1.2.3'
     BinaryRoot = $env:GORGONA_BINARY_ROOT
     Inventory = $env:GORGONA_RELEASE_INVENTORY
     InventorySha256 = $env:GORGONA_INVENTORY_SHA256

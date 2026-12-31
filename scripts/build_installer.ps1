@@ -3,7 +3,8 @@ param([string]$Root, [string]$BinaryRoot, [switch]$SkipCompile,
       [Parameter(Mandatory=$true)][string]$Inventory,
       [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InventorySha256,
       [switch]$InnoLicenseConfirmed, [string]$SignerThumbprint, [string]$TimestampUrl,
-      [string]$BuildPython, [switch]$VersionedStage)
+      [string]$BuildPython, [switch]$VersionedStage,
+      [ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string]$SelfSignedSha256)
 $ErrorActionPreference = 'Stop'
 if ($RcTestMode -and $LifecycleTestMode) { throw 'Test modes are mutually exclusive' }
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
@@ -25,9 +26,12 @@ if (-not $SkipCompile) {
     if (Test-Path -LiteralPath $installer) { throw "Refusing to overwrite existing installer: $installer" }
 }
 $production = -not ($SkipCompile -or $RcTestMode -or $LifecycleTestMode)
+if ($SelfSignedSha256 -and (!$production -or $TimestampUrl)) {
+    throw 'Pinned self-signing is exclusive to customer builds without an external timestamp service'
+}
 if ($production) {
     if (-not $InnoLicenseConfirmed) { throw 'Confirm distribution rights for this Inno Setup compiler' }
-    if ($SignerThumbprint -notmatch '\A[0-9a-fA-F]{40}\z' -or $TimestampUrl -cnotmatch '\Ahttps://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?\z') {
+    if ($SignerThumbprint -notmatch '\A[0-9a-fA-F]{40}\z' -or (!$SelfSignedSha256 -and $TimestampUrl -cnotmatch '\Ahttps://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?\z')) {
         throw 'Production requires a signer thumbprint and HTTPS timestamp service'
     }
     $signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source
@@ -35,14 +39,22 @@ if ($production) {
     if ($toolSignature.Status -ne 'Valid' -or $toolSignature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
         throw 'A verified Windows SDK SignTool is required'
     }
-    $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SignerThumbprint" -ErrorAction Stop
-    if (-not $signer.HasPrivateKey -or $signer.Subject -eq $signer.Issuer -or
-        $signer.NotAfter -le (Get-Date) -or $signer.NotBefore -gt (Get-Date) -or
-        -not $signer.Verify() -or '1.3.6.1.5.5.7.3.3' -notin $signer.EnhancedKeyUsageList.ObjectId) {
-        throw 'A valid, CA-issued code signing identity is required'
+    if ($SelfSignedSha256) {
+        & "$PSScriptRoot/pinned_authenticode.ps1" -CheckKey -Thumbprint $SignerThumbprint -CertificateSha256 $SelfSignedSha256
+    } else {
+        $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SignerThumbprint" -ErrorAction Stop
+        if (-not $signer.HasPrivateKey -or $signer.Subject -eq $signer.Issuer -or
+            $signer.NotAfter -le (Get-Date) -or $signer.NotBefore -gt (Get-Date) -or
+            -not $signer.Verify() -or '1.3.6.1.5.5.7.3.3' -notin $signer.EnhancedKeyUsageList.ObjectId) {
+            throw 'A valid, CA-issued code signing identity is required'
+        }
     }
 }
 function Assert-ReleaseSignature([string]$Path) {
+    if ($SelfSignedSha256) {
+        & "$PSScriptRoot/pinned_authenticode.ps1" -File $Path -Thumbprint $SignerThumbprint -CertificateSha256 $SelfSignedSha256
+        return
+    }
     & $signTool verify /pa /all /tw $Path
     if ($LASTEXITCODE -ne 0) { throw 'Windows signature or timestamp verification failed' }
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
@@ -113,8 +125,9 @@ if ($LifecycleTestMode) { $defines += '/DLifecycleTestMode=1' }
 if ($production) {
     # Inno signs both its embedded uninstaller and the final setup executable.
     # $q and $f are literal ISCC substitutions. Pass one argument without a shell.
+    $timestamp = if ($SelfSignedSha256) { '' } else { ' /tr ' + $TimestampUrl + ' /td SHA256' }
     $signCommand = '/SGorgonaRelease=$q' + $signTool.Replace('$', '$$') +
-        '$q sign /sha1 ' + $SignerThumbprint + ' /fd SHA256 /tr ' + $TimestampUrl + ' /td SHA256 $f'
+        '$q sign /sha1 ' + $SignerThumbprint + ' /fd SHA256' + $timestamp + ' $f'
     $defines += @('/DCommercialSigning=1', $signCommand)
 }
 & $iscc @defines (Join-Path $Root 'installer\gorgona.iss')

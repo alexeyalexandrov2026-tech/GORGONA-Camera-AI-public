@@ -307,3 +307,19 @@ def test_every_replaced_stage_path_belongs_to_rollback_inventory():
     assert len(entries) == len(covered)
     assert "array[0..LastManaged]" in script
     assert f"LastManaged = {len(entries) - 1};" in script
+
+
+def test_self_signed_distribution_requires_explicit_pin_and_the_same_approval():
+    build = (ROOT / "scripts/build_installer.ps1").read_text()
+    verify = (ROOT / "scripts/verify_windows_release.ps1").read_text()
+    desktop = (ROOT / "desktop/scripts/package.cjs").read_text()
+    assert "if ($production) { $approvalArgs += '--commercial' }" in build
+    assert "if ($SelfSignedSha256)" in build and "if ($SelfSignedSha256)" in verify
+    assert "GORGONA_SELF_SIGNED_SHA256" in desktop
+    for code in (build, verify, desktop):
+        assert "pinned_authenticode.ps1" in code
+    assert desktop.index("pinned_authenticode.ps1") < desktop.index("await digest(executable)")
+    helper = (ROOT / "scripts/pinned_authenticode.ps1").read_text()
+    assert "CheckSignature($true)" in helper
+    assert "GetCertHashString('SHA256')" in helper
+    assert "Import-Certificate" not in helper

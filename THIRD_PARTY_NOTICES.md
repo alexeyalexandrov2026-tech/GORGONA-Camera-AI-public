@@ -43,3 +43,17 @@ cloudflared: Cloudflare and contributors, Apache-2.0,
 https://github.com/cloudflare/cloudflared .
 Python package licences remain in their bundled distribution metadata and package
 directories. Exact versions are recorded in requirements-runtime.lock.
+
+## Distribution review for direct Windows releases
+
+The customer package is distributed with its corresponding source under
+AGPL-3.0-only. Open the Source link in the dashboard or extract
+source/GORGONA-source.zip. Retain the license, notices, model files,
+export scripts, dependency locks and component sources when redistributing.
+The ONNX detector exports use public pretrained weights. Their use in this
+open-source distribution does not grant a proprietary redistribution license.
+The inventory records the component paths, origins and license references.
+FFmpeg is a separate shared LGPL build. See third_party/ffmpeg/source/sources.json
+for the source revision and build recipe archive. The packaged configuration
+disables libx265. Model fixture and transport checks do not establish accuracy
+in any particular installation.

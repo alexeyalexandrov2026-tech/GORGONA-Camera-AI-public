@@ -81,7 +81,15 @@ async function main() {
     if (!fs.statSync(file).isFile()) throw new Error(`missing package file: ${file}`);
   }
   // Sign before recording the hash. A package without a signature is for testing only.
-  if (process.env.GORGONA_SIGNER_SHA1) {
+  if (process.env.GORGONA_SELF_SIGNED_SHA256) {
+    const pin = process.env.GORGONA_SELF_SIGNED_SHA256;
+    const thumb = process.env.GORGONA_SIGNER_SHA1 || '';
+    if (!/^[a-f0-9]{64}$/i.test(pin) || !/^[a-f0-9]{40}$/i.test(thumb) ||
+        process.env.GORGONA_TIMESTAMP_URL) throw new Error('Invalid direct signing profile');
+    execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File',
+      path.join(repo, 'scripts', 'pinned_authenticode.ps1'), '-Sign', '-File', executable,
+      '-Thumbprint', thumb, '-CertificateSha256', pin], { stdio: 'inherit' });
+  } else if (process.env.GORGONA_SIGNER_SHA1) {
     const signer = process.env.GORGONA_SIGNER_SHA1;
     const timestamp = new URL(process.env.GORGONA_TIMESTAMP_URL);
     if (!/^[a-f0-9]{40}$/i.test(signer) || timestamp.protocol !== 'https:' ||
