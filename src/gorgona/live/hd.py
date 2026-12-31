@@ -108,7 +108,9 @@ class HevcToH264:
         encoder, options = choose_encoder(ffmpeg)
         cmd = [
             ffmpeg, "-hide_banner", "-loglevel", "error",
-            "-flags", "low_delay", "-probesize", "32768", "-analyzeduration", "0",
+            # The input format is explicit. A large probe can stall on a quiet scene
+            # before the capture-time queue fills, even with complete HEVC access units.
+            "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
             # Frame threading holds one frame per thread back; slice threading holds none.
             "-thread_type", "slice",
             *(HWACCEL if self._hwaccel else []),

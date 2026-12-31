@@ -213,11 +213,11 @@ def test_a_failing_session_is_retried(session, monkeypatch) -> None:
 
 
 # -- the real converter ------------------------------------------------------------------
-def _hevc_sample(ffmpeg: str) -> bytes:
+def _hevc_sample(ffmpeg: str, source: str = "testsrc=size=640x360:rate=10") -> bytes:
     for encoder in ("libx265", "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf"):
         result = subprocess.run(
             [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-             "-i", "testsrc=size=640x360:rate=10", "-frames:v", "30", "-c:v", encoder,
+             "-i", source, "-frames:v", "30", "-c:v", encoder,
              "-g", "10", "-bf", "0", "-f", "hevc", "-"],
             capture_output=True, check=False, timeout=60,
         )
@@ -263,13 +263,15 @@ def current_has_vcl(data: bytes) -> bool:
     return False
 
 
-def test_real_conversion_keeps_every_frame_and_its_time() -> None:
+@pytest.mark.parametrize("source", ["testsrc=size=640x360:rate=10", "color=size=320x240:rate=10"])
+def test_real_conversion_keeps_every_frame_and_its_time(source: str) -> None:
     try:
         ffmpeg = find_ffmpeg()
         hd.choose_encoder(ffmpeg)
     except Exception:
         pytest.skip("ffmpeg or an H.264 encoder is not available")
-    frames = _hevc_frames(_hevc_sample(ffmpeg))
+    sample = _hevc_sample(ffmpeg, source)
+    frames = _hevc_frames(sample)
     assert len(frames) == 30
     out: list = []
     done = threading.Event()

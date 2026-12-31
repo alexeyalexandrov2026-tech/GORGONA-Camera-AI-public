@@ -1,6 +1,6 @@
 # Installation and release checks
 
-The source version is **1.2.1**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+The source version is **1.2.2**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
 
 ## Installed Windows application
 
@@ -66,7 +66,7 @@ For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
 $inputs = @{
-    Version = '1.2.1'
+    Version = '1.2.2'
     BinaryRoot = $env:GORGONA_BINARY_ROOT
     Inventory = $env:GORGONA_RELEASE_INVENTORY
     InventorySha256 = $env:GORGONA_INVENTORY_SHA256
