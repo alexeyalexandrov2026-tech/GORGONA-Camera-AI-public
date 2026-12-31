@@ -94,13 +94,14 @@
   <section id="tab-cameras" class="hidden"><div class="toolbar"><h2>Cameras</h2><button class="primary" data-add-camera>Add camera</button></div><div id="camera-message" class="notice" role="status"></div><div class="grid" id="camera-list"></div><div class="grid" id="cam-info"></div></section>
   <section id="tab-phone" class="hidden">
     <div id="pair-panel" class="panel cam-settings hidden">
-      <h2>Phone notifications</h2>
-      <p>Connect your phone over HTTPS. No router setup or administrator rights needed. This grants notifications only. Video and controls stay private.</p>
+      <h2>Phone · Live view and notifications</h2>
+      <p>Connect your phone over HTTPS. No router setup or administrator rights needed. Only confirm a phone you trust. Management and recordings stay on this PC.</p>
+      <label id="pair-scope"><input id="pair-live" type="checkbox" checked/> Allow live view of all current and future cameras. Uncheck for notifications only.</label>
       <p class="field-help">Test messages work independently. Enable notifications and select event types under Alerts for ongoing monitoring.</p>
       <button id="pair-start" type="button" class="primary">Connect phone</button>
       <div id="pair-stage" hidden>
         <div id="pair-scan">
-          <img id="pair-qr" alt="One-time QR code for notifications only"/>
+          <img id="pair-qr" alt="One-time phone pairing QR code"/>
           <p>Scan with your phone camera and allow notifications. On iPhone, open in Safari, choose Share → Add to Home Screen, then open the new icon.</p>
           <label for="pair-url">Or copy this private, one-time link to your phone</label>
           <input id="pair-url" class="token-field" readonly autocomplete="off"/>

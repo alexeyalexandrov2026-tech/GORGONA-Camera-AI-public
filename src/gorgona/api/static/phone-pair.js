@@ -17,6 +17,7 @@
     el("code").textContent = "";
     el("stage").hidden = true;
     el("start").hidden = false;
+    el("live").disabled = false;
   }
 
   function cancel(reason) {
@@ -41,11 +42,11 @@
   async function devices() {
     try {
       const result = await api("devices");
-      const rows = result.devices.map(({id, created}) => {
+      const rows = result.devices.map(({id, created, live}) => {
         const row = document.createElement("div");
         row.className = "device-row";
         const label = document.createElement("span");
-        label.textContent = "Phone · " + new Date(created).toLocaleString();
+        label.textContent = (live ? "Live + Push · " : "Push only · ") + new Date(created).toLocaleString();
         row.append(label);
         for (const action of ["Test", "Remove"]) {
           const button = document.createElement("button");
@@ -100,8 +101,11 @@
     el("start").disabled = true;
     say("Preparing secure connection…");
     try {
-      const result = await api("start");
-      const pair = {ticket:result.ticket, until:Date.now() + result.seconds * 1000};
+      el("live").disabled = true;
+      const live = el("live").checked;
+      el("confirm").textContent = live ? "Confirm live view + Push" : "Confirm Push only";
+      const result = await api("start",{live});
+      const pair = {live, ticket:result.ticket, until:Date.now() + result.seconds * 1000};
       active = pair;
       el("qr").src = "data:image/png;base64," + result.qr;
       el("url").value = result.url;
@@ -116,7 +120,7 @@
       pair.clock = setInterval(tick, 1000);
       poll(pair);
     } catch (err) { say(err.message); }
-    finally { el("start").disabled = false; }
+    finally { el("start").disabled = false; if (!active) el("live").disabled = false; }
   };
   el("url").onclick = () => el("url").select();
   el("cancel").onclick = () => cancel("Connection cancelled.");
@@ -125,7 +129,7 @@
     if (!pair?.code) return;
     el("confirm").disabled = el("cancel").disabled = true;
     try {
-      const result = await api("confirm",{ticket:pair.ticket,code:pair.code});
+      const result = await api("confirm",{ticket:pair.ticket,code:pair.code,live:pair.live});
       clear();
       await devices();
       await test(result.device);

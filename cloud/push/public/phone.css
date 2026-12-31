@@ -1,6 +1,6 @@
 *{box-sizing:border-box}
 body{background:#102c2e;color:#eef7f6;font:17px/1.5 system-ui,sans-serif;margin:0}
-main{max-width:31rem;margin:auto;padding:clamp(1.2rem,6vw,3rem)}
+main{max-width:42rem;margin:auto;padding:clamp(1.2rem,6vw,3rem)}
 header{display:flex;gap:.8rem;align-items:center;font-weight:700;letter-spacing:.12em}
 h1{font-size:clamp(1.85rem,7vw,2.4rem);line-height:1.16;margin-top:2rem}
 h2{font-size:1.2rem}
@@ -10,6 +10,10 @@ input{margin:.5rem 0;color:inherit;background:#143637}
 button{cursor:pointer;font-weight:600;background:#89f5d0;color:#112c29}
 button:disabled{opacity:.65}
 button:focus-visible,input:focus-visible{outline:3px solid white;outline-offset:3px}
+#camera{display:block;width:100%;font:inherit;color:inherit;background:#143637;border:1px solid #61d8ca;border-radius:.65rem;padding:.8rem;margin:.5rem 0 1rem}
+#frame{width:100%;max-height:70vh;object-fit:contain;background:#091a1c;border-radius:.65rem;margin-bottom:.7rem}
+body:has(#screen:not([hidden])) main{max-width:82rem;padding:1rem}
+body:has(#screen:not([hidden])) :is(h1,main>p,#paste,#stop,footer){display:none}
 #stop{color:#ceebe7;background:transparent;font-size:1rem}
 output{display:block;text-align:center;font-size:2.5rem;font-weight:700;letter-spacing:.14em;margin:1rem 0}
 footer{color:#a3c4be;font-size:.85rem;margin:2rem 0}

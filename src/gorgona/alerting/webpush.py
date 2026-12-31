@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 import requests
@@ -48,6 +48,7 @@ PUSH_TTL_S = 12 * 3600
 # One entry per paired browser. Far above any household's needs, and bounded so a misbehaving
 # client cannot grow the file indefinitely.
 MAX_SUBSCRIPTIONS = 100
+MAX_VIEWERS = 8
 # RFC 8292 requires the claim to be a mailto: or https: URI, and push services reject
 # unroutable ones. Overridable for operators who want bounce reports to reach them.
 PROJECT_CONTACT = "https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public"
@@ -99,6 +100,11 @@ def _recipient(sub: dict[str, Any]) -> str:
     if sub.get("phone_id"):
         value = f"phone:{sub['phone_id']}:{value}"
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+class LiveGrant(NamedTuple):
+    key: bytes
+    room: str
 
 
 class WebPushNotifier(Notifier):
@@ -211,6 +217,9 @@ class WebPushNotifier(Notifier):
     def _save_subs(self) -> None:
         tmp = self.subs_file.with_suffix(".tmp")
         try:
+            if sys.platform != "win32":
+                tmp.touch(mode=0o600)
+                tmp.chmod(0o600)
             tmp.write_text(json.dumps(self.subscriptions), "utf-8")
             tmp.replace(self.subs_file)
         except OSError:
@@ -233,16 +242,37 @@ class WebPushNotifier(Notifier):
         with _SUBSCRIPTIONS_LOCK:
             self._reload_subs(strict=True)
             previous = [s for s in self.subscriptions if s.get("endpoint") != endpoint]
+            if sub.get("viewer") and sum(bool(s.get("viewer")) for s in previous) >= MAX_VIEWERS:
+                return False
             if len(previous) >= MAX_SUBSCRIPTIONS:
                 return False
             self.subscriptions = [*previous, sub]
             self._save_subs()
             return True
 
+    def live_grants(self) -> dict[str, LiveGrant]:
+        """Private viewer keys are never part of device listings or push payloads."""
+        with _SUBSCRIPTIONS_LOCK:
+            self._reload_subs(strict=True)
+            result = {}
+            for sub in self.subscriptions:
+                name, secret = sub.get("phone_id"), sub.get("viewer")
+                if ("guest_id" in sub or not isinstance(name, str) or len(name) != 32
+                        or not isinstance(secret, str) or len(secret) != 64):
+                    continue
+                with contextlib.suppress(ValueError):
+                    key = bytes.fromhex(secret)
+                    room = sub.get("room")
+                    if (len(key) == 32 and isinstance(room, str) and len(room) == 64
+                            and bytes.fromhex(room).hex() == room):
+                        result[name] = LiveGrant(key, room)
+            return result
+
     def paired_phones(self) -> list[dict[str, Any]]:
         with _SUBSCRIPTIONS_LOCK:
             self._reload_subs(strict=True)
-            return [{"id": sub["phone_id"], "created": sub.get("paired_at", 0)}
+            return [{"id": sub["phone_id"], "created": sub.get("paired_at", 0),
+                     "live": bool(sub.get("viewer"))}
                     for sub in self.subscriptions if sub.get("phone_id")]
 
     def phone_target(self, phone_id: str) -> str | None:
@@ -326,7 +356,9 @@ class WebPushNotifier(Notifier):
         with _PushSession() as session:
             session.trust_env = False
             try:
-                response = webpush(subscription_info=sub, data=data, vapid_private_key=signing_key,
+                target_sub = {k: v for k, v in sub.items() if k not in ("viewer", "room")}
+                response = webpush(subscription_info=target_sub,
+                                   data=data, vapid_private_key=signing_key,
                                    vapid_claims={'sub': VAPID_CONTACT}, timeout=SEND_TIMEOUT_S,
                                    ttl=PUSH_TTL_S, headers=push_headers(payload),
                                    requests_session=session)

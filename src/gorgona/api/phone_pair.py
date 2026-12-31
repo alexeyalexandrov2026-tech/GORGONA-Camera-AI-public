@@ -1,4 +1,4 @@
-"""Opt-in push-only QR pairing. No dashboard credential or inbound listener."""
+"""Opt-in push and live QR pairing. No dashboard credential or inbound listener."""
 
 from __future__ import annotations
 
@@ -13,8 +13,10 @@ from typing import Any
 
 import requests
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,7 +48,11 @@ class Ticket(BaseModel):
     ticket: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
-class Confirmation(Ticket):
+class Options(BaseModel):
+    live: bool = Field(default=False, strict=True)
+
+
+class Confirmation(Ticket, Options):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
@@ -61,6 +67,22 @@ class Pending:
     until: float
     public: str
     reply: Reply | None = None
+    private: ec.EllipticCurvePrivateKey | None = None
+    viewer: bytes | None = None
+
+
+def open_live(packet: bytes, session: Pending) -> tuple[Reply, bytes]:
+    if not session.private or len(packet) < 93:
+        raise ValueError("Missing phone key")
+    phone = packet[:65]
+    peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), phone)
+    shared = session.private.exchange(ec.ECDH(), peer)
+    material = HKDF(hashes.SHA256(), 68, session.key + phone, b"gorgona-live-v1").derive(shared)
+    reply = open_packet(packet[65:], material[:32])
+    code = f"{int.from_bytes(material[64:], 'big') % 1000000:06}"
+    if not secrets.compare_digest(code, reply.code):
+        raise ValueError("Wrong pairing code")
+    return reply, material[32:64]
 
 
 def fetch_packet(room: str) -> bytes | None:
@@ -131,13 +153,20 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
         return pending
 
     @router.post("/start")
-    def start() -> dict[str, Any]:
+    def start(options: Options | None = None) -> dict[str, Any]:
         nonlocal pending
         public = notifier().vapid_public_key
         if not public:
             raise HTTPException(503, "Web Push unavailable")
         for _ in range(6):
-            key = secrets.token_bytes(32)
+            private = ec.generate_private_key(ec.SECP256R1()) if options and options.live else None
+            key = (
+                private.public_key().public_bytes(
+                    serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+                )
+                if private
+                else secrets.token_bytes(32)
+            )
             url = ORIGIN + "/#" + base64.urlsafe_b64encode(key).decode().rstrip("=") + "." + public
             url += f".{wall_ms() // 1000 + TTL}"
             qr = qr_image(url)
@@ -146,7 +175,9 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
         else:
             raise HTTPException(503, "Could not generate a readable QR code. Retry.")
         with lock:
-            pending = Pending(secrets.token_hex(16), key, monotonic() + TTL, public)
+            pending = Pending(
+                secrets.token_hex(16), key, monotonic() + TTL, public, private=private
+            )
             return {"ticket": pending.ticket, "url": url, "qr": qr, "seconds": TTL}
 
     @router.post("/cancel")
@@ -167,14 +198,20 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
             packet = fetch_packet(hashlib.sha256(session.key).hexdigest())
             if packet is None:
                 return {"waiting": True}
-            reply = open_packet(packet, session.key)
+            viewer = None
+            if session.private:
+                reply, viewer = open_live(packet, session)
+            else:
+                reply = open_packet(packet, session.key)
         except (InvalidTag, ValueError) as exc:
             raise HTTPException(422, "Invalid phone response. Start again.") from exc
         except (OSError, requests.RequestException) as exc:
             raise HTTPException(503, "Pairing service unreachable. Check Internet access.") from exc
         with lock:
             session = current(body.ticket)
-            session.reply = session.reply or reply
+            if not session.reply:
+                session.reply = reply
+                session.viewer = viewer
             return {"code": session.reply.code}
 
     @router.post("/confirm")
@@ -186,6 +223,7 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
             wp = notifier()
             if (
                 not reply
+                or body.live != (session.viewer is not None)
                 or not secrets.compare_digest(body.code, reply.code)
                 or session.public != wp.vapid_public_key
             ):
@@ -197,6 +235,14 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
                         "endpoint": reply.endpoint,
                         "keys": reply.keys.model_dump(),
                         "phone_id": device,
+                        **(
+                            {
+                                "viewer": session.viewer.hex(),
+                                "room": hashlib.sha256(session.key).hexdigest(),
+                            }
+                            if session.viewer
+                            else {}
+                        ),
                         "paired_at": wall_ms(),
                     }
                 )

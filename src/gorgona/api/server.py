@@ -1006,6 +1006,14 @@ def create_app(state: ApiState) -> FastAPI:
 
     @app.on_event("startup")
     async def _bind_loop() -> None:
+        from .phone_live import run_viewers
+
         state.hub.bind_loop(asyncio.get_running_loop())
+        app.state.viewers = asyncio.create_task(run_viewers(state))
+
+    @app.on_event("shutdown")
+    async def _stop_viewers() -> None:
+        app.state.viewers.cancel()
+        await asyncio.gather(app.state.viewers, return_exceptions=True)
 
     return app

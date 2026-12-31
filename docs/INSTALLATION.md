@@ -1,6 +1,6 @@
 # Installation and release checks
 
-The source version is **1.2.4**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+The source version is **1.2.5**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
 
 ## Installed Windows application
 
@@ -19,7 +19,7 @@ From the installation directory, use the bundled interpreter and entry points.
 
 The corresponding commands `install-autostart` and `uninstall-autostart` change the logon task. `.\runtime\pythonw.exe scripts\run_service.py` launches the guardian. Invoking `probe-camera` contacts a real device.
 
-### Phone notifications without inbound access
+### Live view and notifications without inbound access
 
 Use Phone → Connect phone on the monitoring PC. Scan the five-minute QR, allow
 notifications and compare the six digits before confirming at the PC. A test
@@ -27,20 +27,33 @@ is sent immediately. Use Test to retry or Remove to revoke. On iOS 16.4+
 install the page from Safari to the Home Screen before opting in. Paste the
 original link into the installed web app if the OS dropped the fragment.
 
-The dedicated HTTPS origin serves the PWA and an expiring mailbox. It is a
-trusted code distributor for the mobile application. Keep its deployment access
-restricted. The one-time AES-GCM key and public VAPID key travel in the URL
-fragment. Only the mailbox identifier and sealed subscription pass through
-the relay. Invitations grant no camera access. Pairing uses outbound HTTPS,
-and event delivery uses the gateway's existing Web Push sender. The gateway
-requires a local owner session with CSRF protection. An Internet connection
-and explicit OS notification permission are required. Do not open firewall
-ports for this flow. Direct remote video is configured separately.
+Select Allow live view on the PC to grant read-only access to all current and
+future cameras. Uncheck it for Push alone. Existing Push-only subscriptions
+are never upgraded silently. Scan a new code once, approve the matching code,
+then use «Смотреть камеры» on the phone. Switch cameras with the list. Stop
+with «Завершить просмотр» or hide the page. Reopen the same browser profile
+at https://gorgona-push.alexey-alexandrov2026.workers.dev/ to watch again.
+Remove a lost device on the PC immediately. Treat local data backups as private.
+
+The hosted PWA is a trusted code distributor. Restrict deployment access.
+The gateway accepts only local owner approval with CSRF protection. Live mode
+uses ephemeral P-256 ECDH, HKDF and AES-GCM. Each device gets a separate key.
+Only push pairing uses the original symmetric invitation. Encrypted mailboxes
+expire in five minutes. The gateway initiates an outbound WSS connection per
+approved viewer. Keep TCP 443 available and the PC awake. The relay retains
+role verifiers for up to 90 days between PC connections. Pair again if needed.
+No inbound ports, dashboard credentials, camera addresses, recordings, audio or
+control commands are exposed by this channel. The relay handles encrypted JPEG
+frames on request, without storing them. It can observe timing and traffic size.
+Up to eight live devices can be paired. One camera per viewer, up to five
+frames per second, subject to latency, mobile data and provider quotas. After
+30 minutes resume manually. An idle camera or a broken connection clears the
+image. Push requires permission. Notifications use the existing Web Push path.
 
 To reproduce the relay use the pinned Wrangler in cloud/package-lock.json,
 run npm ci from cloud, then run ../node_modules/.bin/wrangler deploy from
 cloud/push in the publisher account. Use a separate origin for forks and
-update ORIGIN in src/gorgona/api/phone_pair.py before packaging. The mailbox
+update ORIGIN in src/gorgona/api/phone_pair.py and the WSS host in public/_headers before packaging. The mailbox
 uses SQLite-backed Durable Objects with a five-minute expiry and per-IP rate
 limiting. Check provider quotas before scaling. Existing subscriptions can
 receive messages from the PC without polling this service.
@@ -117,7 +130,7 @@ For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
 $inputs = @{
-    Version = '1.2.4'
+    Version = '1.2.5'
     BinaryRoot = $env:GORGONA_BINARY_ROOT
     Inventory = $env:GORGONA_RELEASE_INVENTORY
     InventorySha256 = $env:GORGONA_INVENTORY_SHA256

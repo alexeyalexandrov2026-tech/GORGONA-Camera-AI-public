@@ -21,9 +21,10 @@ async function prepare() {
   reg=await navigator.serviceWorker.ready;
   current=await reg.pushManager.getSubscription();
   ui("stop").hidden=!current;
+  if (current) await liveView.restore().catch(()=>{});
   let used;
   try { used=localStorage.getItem("used"); } catch {}
-  const m=/^#([\w-]{43})\.([\w-]{87})\.(\d{10})$/.exec(location.hash);
+  const m=/^#((?:[\w-]{43}|[\w-]{87}))\.([\w-]{87})\.(\d{10})$/.exec(location.hash);
   // An installed web app may retain the original URL. The gateway enforces
   // monotonic expiry independently of the phone's clock.
   if (!m || Number(m[3])*1000 < Date.now()-30000 || used===m[3]) {
@@ -41,6 +42,8 @@ async function prepare() {
       return;
     }
   }
+  const live=key.length===65;
+  if(live) ui("allow").textContent="Подключить камеры и уведомления";
   ui("allow").hidden=false;
   statusText("После нажатия разрешите уведомления и сверьте код на компьютере.");
   ui("allow").onclick=async()=>{
@@ -49,20 +52,21 @@ async function prepare() {
       if (!current) current=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:vapid});
       ui("stop").hidden=false;
       if (!pending) {
-        const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
+        const video=live ? await liveView.derive(key) : null;
+        const code=video?.code ?? String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
         const {endpoint,keys}=current.toJSON();
         if (!endpoint || !keys?.auth || !keys.p256dh) throw new Error("Invalid subscription");
         const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",key));
         const room=Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
-        const aes=await crypto.subtle.importKey("raw",key,"AES-GCM",false,["encrypt"]);
+        const aes=await crypto.subtle.importKey("raw",video?.seal ?? key,"AES-GCM",false,["encrypt"]);
         const iv=crypto.getRandomValues(new Uint8Array(12));
         const encode=t=>new TextEncoder().encode(t);
         const data=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encode("gorgona-push-v1")},
           aes,encode(JSON.stringify({code,endpoint,keys})));
-        pending={room,code,body:new Uint8Array([...iv,...new Uint8Array(data)])};
+        pending={room,code,grant:video?.grant,body:new Uint8Array([...(video?.phone ?? []),...iv,...new Uint8Array(data)])};
       }
       const res=await fetch("/v1/"+pending.room,{method:"POST",body:pending.body,
-        headers:{"Content-Type":"application/octet-stream"},credentials:"omit",redirect:"error",
+        headers:{"Content-Type":"application/octet-stream",...(pending.grant?{"X-Live":pending.grant.registration}:{})},credentials:"omit",redirect:"error",
         signal:AbortSignal.timeout(12000)});
       if (res.status===409) {
         const check=await fetch("/v1/"+pending.room,{cache:"no-store",credentials:"omit",redirect:"error",signal:AbortSignal.timeout(8000)});
@@ -72,6 +76,7 @@ async function prepare() {
         return;
         }
       } else if (res.status!==201) throw new Error("Relay unavailable");
+      if(pending.grant) await liveView.save(pending.grant,pending.room);
       ui("allow").hidden=true;
       try { localStorage.setItem("used",m[3]); } catch {}
       history.replaceState(null,"","/");
@@ -87,7 +92,7 @@ async function prepare() {
 ui("load").onclick=()=>{
   try {
     const link=new URL(ui("link").value.trim());
-    if (link.origin!==location.origin || !/^#[\w-]{43}\.[\w-]{87}\.\d{10}$/.test(link.hash)) throw new Error();
+    if (link.origin!==location.origin || !/^#(?:[\w-]{43}|[\w-]{87})\.[\w-]{87}\.\d{10}$/.test(link.hash)) throw new Error();
     ui("link").value="";
     location.replace("/"+link.hash);
     location.reload();
@@ -95,7 +100,8 @@ ui("load").onclick=()=>{
 };
 ui("stop").onclick=async()=>{
   try {
-    if (!current || !confirm("Отключить уведомления GORGONA на телефоне?")) return;
+    if (!current || !confirm("Отключить просмотр и уведомления на телефоне? Для полного отзыва нажмите Remove на ПК.")) return;
+    await liveView.forget();
     if (!await current.unsubscribe()) throw new Error();
     location.replace("/");
     location.reload();

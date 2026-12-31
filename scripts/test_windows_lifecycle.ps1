@@ -170,14 +170,15 @@ function Wait-Gateway([string]$Version, [int]$Previous) {
                     $headers = @{ 'X-Gorgona-Token' = $login.csrf }
                     $argsPair = @{ Method = 'POST'; WebSession = $web; NoProxy = $true; Headers = $headers
                         ContentType = 'application/json'; TimeoutSec = 20 }
-                    $pair = Invoke-RestMethod "$url/api/phone-pair/start" @argsPair
+                    $pair = Invoke-RestMethod "$url/api/phone-pair/start" @argsPair -Body '{"live":true}'
+                    if ($pair.url -notmatch '#[A-Za-z0-9_-]{87}\.') { throw 'Missing live pairing key' }
                     if (!$pair.qr -or $pair.seconds -ne 300 -or !$pair.url.StartsWith('https://')) {
                         throw 'Pairing QR or expiry missing'
                     }
                     $body = @{ticket = $pair.ticket} | ConvertTo-Json
                     $cancelled = Invoke-RestMethod "$url/api/phone-pair/cancel" @argsPair -Body $body
                     if (!$cancelled.cancelled) { throw 'Could not cancel pairing' }
-                    Write-Host 'PASS packaged QR creation and cancellation'
+                    Write-Host 'PASS packaged live QR creation and cancellation'
                 }
                 $archive = "$env:RUNNER_TEMP\source-check.zip"
                 Invoke-WebRequest "$url/api/source" -WebSession $web -TimeoutSec 15 -NoProxy -OutFile $archive

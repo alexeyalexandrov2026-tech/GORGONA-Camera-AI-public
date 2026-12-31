@@ -161,6 +161,7 @@ class CameraPipeline:
         self._latest_lock = threading.Lock()
         self._latest_jpeg: bytes | None = None
         self._latest_jpeg_seq = 0
+        self._jpeg_at = 0.0
         self._last_detections: list[Detection] = []
         self._last_tracks: list[Any] = []
         self._overlay_at = 0.0
@@ -580,6 +581,7 @@ class CameraPipeline:
                 with self._latest_lock:
                     self._latest_jpeg = frame.jpeg
                     self._latest_jpeg_seq = frame.seq
+                    self._jpeg_at = frame.monotonic_ts
                 continue
             banner = (
                 f"{self._cam.name}  {self._status.capture_fps:.0f}fps  "
@@ -593,6 +595,7 @@ class CameraPipeline:
                 with self._latest_lock:
                     self._latest_jpeg = jpeg
                     self._latest_jpeg_seq = frame.seq
+                    self._jpeg_at = frame.monotonic_ts
             except Exception as exc:
                 log.warning("[%s] preview error: %s", self._cam.id, exc)
 
@@ -849,6 +852,11 @@ class CameraPipeline:
                     boxes.append({"label": t.label, "text": f"{t.label} #{t.track_id}",
                                   "box": [round(b.x1), round(b.y1), round(b.x2), round(b.y2)]})
         return {"width": frame.width, "height": frame.height, "boxes": boxes}
+
+    def fresh_jpeg(self, max_age: float) -> bytes | None:
+        """Check the encoded image itself, even when input keeps arriving."""
+        with self._latest_lock:
+            return self._latest_jpeg if monotonic() - self._jpeg_at <= max_age else None
 
     def latest_jpeg_with_seq(self) -> tuple[bytes | None, int]:
         """The live-view image and the frame number it shows, read together."""
