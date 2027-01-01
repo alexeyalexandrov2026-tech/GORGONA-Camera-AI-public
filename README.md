@@ -1,6 +1,6 @@
-# GORGONA Camera Monitor 1.2.11 for Windows x64
+# GORGONA Camera Monitor 1.2.12 for Windows x64
 
-[Download the Windows installer](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases/download/v1.2.11/GORGONA-Setup-1.2.11.exe) · [Инструкция на русском](docs/QUICKSTART.md) · [Installation and recovery](docs/INSTALLATION.md) · [Release checksums](scripts/customer_release.json)
+[Download the Windows installer](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases/download/v1.2.12/GORGONA-Setup-1.2.12.exe) · [Инструкция на русском](docs/QUICKSTART.md) · [Installation and recovery](docs/INSTALLATION.md) · [Release checksums](scripts/customer_release.json)
 
 Download directly without a GitHub account. Check SHA-256 and the pinned self-signed publisher before running Setup. Windows may block the installer. Keep Windows protection enabled. Back up config and data before upgrading in place.
 
@@ -8,7 +8,8 @@ Download directly without a GitHub account. Check SHA-256 and the pinned self-si
 2. Open **Alerts**, enable notifications and select event categories. Verify that an event appears and its recording plays on the PC.
 3. Under **Phone**, choose whether to allow viewing all current and future cameras. Select **Connect phone**, scan the QR within five minutes and allow notifications. On iOS 16.4+ add the site to the Home Screen from Safari and open its icon first.
 4. Match the six digits on both screens and confirm on the PC. Check for the test notification on the device. Use **Test** to retry or **Remove** to revoke access.
-5. For remote viewing keep the PC awake and online. Open the viewer over mobile data. One camera at a time, up to 5 fps, up to eight authorized devices. Resume after 30 minutes. This live channel excludes recordings, audio and camera controls.
+5. For remote viewing keep the PC awake and online. Open the viewer over mobile data. One camera at a time, up to 5 fps, up to eight authorized devices. Resume after 30 minutes. Select a camera in the list above the video.
+6. To view events, alerts and MP4 event recordings up to 64 MiB, choose **Phone → Allow history** for that live viewer on the PC. This permission covers all current and future cameras and defaults to off. **Revoke history** keeps live view and Push. Open **Settings** on the phone to remember a camera or adjust video framing.
 
 The installer includes the runtime, FFmpeg and models. The source checkout excludes those assets and all customer settings. Detection and recording run locally. Optional remote viewing, alerts, Drive archiving and approved correction uploads transfer different data. Review the [cloud setup guide](docs/CLOUD_SETUP_RU.md) before enabling them.
 
