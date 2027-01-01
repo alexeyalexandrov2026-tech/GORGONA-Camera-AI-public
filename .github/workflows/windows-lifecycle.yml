@@ -26,22 +26,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch pinned installers using expiring private links
+      - name: Download customer installers without credentials
+        if: inputs.customer
+        shell: pwsh
+        run: |
+          $release = Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json
+          $versions = @($release.version)
+          if ($env:UPGRADE -eq 'true') { $versions += $release.previous.version }
+          foreach ($version in $versions) {
+            $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/GORGONA-Setup-$version.exe"
+            Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/$version.exe"
+          }
+      - name: Prepare pinned Chrome automation for the clean installation
+        if: inputs.customer && matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          $package = "$env:RUNNER_TEMP/playwright-core.tgz"
+          Invoke-WebRequest https://registry.npmjs.org/playwright-core/-/playwright-core-1.62.1.tgz -OutFile $package
+          $expected = 'wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw=='
+          $digest = [Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($package))
+          if ([Convert]::ToBase64String($digest) -cne $expected) { throw 'Unexpected browser automation package' }
+          $browser = New-Item -ItemType Directory "$env:RUNNER_TEMP/phone-test"
+          tar -xzf $package -C $browser.FullName
+          if ($LASTEXITCODE) { throw 'Browser automation extraction failed' }
+      - name: Fetch internal validation builds using expiring private links
+        if: ${{ !inputs.customer }}
         shell: pwsh
         env:
           VM_LINKS: ${{ secrets.VM_VALIDATION_ECED00D }}
         run: |
           $links = $env:VM_LINKS | ConvertFrom-Json -AsHashtable
-          $versions = if ($env:CUSTOMER -eq 'true') {
-            $receipt = Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json
-            if ($env:UPGRADE -eq 'true') {
-              $prior = $receipt.previous.version
-              $old = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$prior/GORGONA-Setup-$prior.exe"
-              Invoke-WebRequest -Uri $old -OutFile "$env:RUNNER_TEMP/$prior.exe"
-            }
-            $receipt.version
-          } else { '1.1.0','1.2.2' }
-          foreach ($version in $versions) {
+          foreach ($version in '1.1.0','1.2.2') {
             try {
               $url = [Uri]$links[$version]
               if ($url.Scheme -ne 'https' -or $url.Host -ne 'release-assets.githubusercontent.com') { throw }

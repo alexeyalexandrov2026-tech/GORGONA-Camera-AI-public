@@ -1,26 +1,24 @@
-# Gorgona One Cherubim — 24/7 AI Camera Monitor
+# GORGONA Camera Monitor 1.2.5 for Windows x64
 
-**Source preview · 1.1.0** · [Installation and recovery](docs/INSTALLATION.md) · [Первый запуск](docs/QUICKSTART.md)
+[Download the Windows installer](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases/download/v1.2.5/GORGONA-Setup-1.2.5.exe) · [Инструкция на русском](docs/QUICKSTART.md) · [Installation and recovery](docs/INSTALLATION.md) · [Release checksums](scripts/customer_release.json)
 
-This source snapshot excludes deployment settings, camera credentials, recordings, model weights and the Windows runtime. A signed client installer and field acceptance are still pending. Run the offline demonstration before connecting any equipment.
+Download directly without a GitHub account. Check SHA-256 and the pinned self-signed publisher before running Setup. Windows may block the installer. Keep Windows protection enabled. Back up config and data before upgrading in place.
 
-A local, self-healing surveillance-analysis platform for Windows. It ingests a camera stream, runs
-GPU object detection only when something actually changes, confirms events over time (so wind, rain
-and IR noise don't raise alarms), records before/during/after evidence, and notifies you — all on
-your own machine. Camera ingestion and inference run locally. Optional remote viewing, alerts,
-Drive archiving and approved correction uploads transfer different data. See the
-[cloud setup guide](docs/CLOUD_SETUP_RU.md) before enabling them. The dashboard binds to
-`127.0.0.1` by default.
+1. Open **GORGONA Dashboard → Cameras → Add camera**. Use ONVIF discovery or enter the local camera or recorder address and the correct channel. Check live video before saving.
+2. Open **Alerts**, enable notifications and select event categories. Verify that an event appears and its recording plays on the PC.
+3. Under **Phone**, choose whether to allow viewing all current and future cameras. Select **Connect phone**, scan the QR within five minutes and allow notifications. On iOS 16.4+ add the site to the Home Screen from Safari and open its icon first.
+4. Match the six digits on both screens and confirm on the PC. Check for the test notification on the device. Use **Test** to retry or **Remove** to revoke access.
+5. For remote viewing keep the PC awake and online. Open the viewer over mobile data. One camera at a time, up to 5 fps, up to eight authorized devices. Resume after 30 minutes. This live channel excludes recordings, audio and camera controls.
 
----
+The installer includes the runtime, FFmpeg and models. The source checkout excludes those assets and all customer settings. Detection and recording run locally. Optional remote viewing, alerts, Drive archiving and approved correction uploads transfer different data. Review the [cloud setup guide](docs/CLOUD_SETUP_RU.md) before enabling them.
 
 ## What it does
 
 | Capability | Detail |
 |---|---|
 | **Ingest** | Proprietary HD (6001/6002), RTSP, MJPEG, HTTP snapshot, ONVIF, file, synthetic |
-| **Detect** | YOLOv8n on ONNX Runtime — **DirectML GPU** (~23 ms on an RTX 3050), automatic CPU fallback |
-| **Gate** | MOG2 motion pre-filter runs continuously; the neural net only runs on change (+ idle sweep) |
+| **Detect** | YOLO11s with YOLOv8n fallback on ONNX Runtime, DirectML and CPU |
+| **Gate** | Optional motion gating. The 1.2.5 distribution defaults to ungated detection at up to 4 inference frames per second |
 | **Suppress noise** | Zone include/exclude masks, temporal confirmation, per-track dedup, cooldowns |
 | **Scene health** | Black frame, frozen stream, obstruction, camera-moved, offline/online |
 | **Evidence** | Pre-event ring buffer → `before.jpg` / `detection.jpg` / `after.jpg` / `clip.mp4` / `event.json` |
@@ -28,7 +26,7 @@ Drive archiving and approved correction uploads transfer different data. See the
 | **Survive** | Connection state machine, bounded exponential backoff, watchdog restart, retention/quota |
 | **Observe** | Structured logs (8 categories, secret-redacting), metrics, health registry, live dashboard |
 
-## Quick start for an installed Windows package
+## Advanced configuration and console commands
 
 A Git checkout requires a separate Python environment, FFmpeg and model assets. See [source setup](docs/INSTALLATION.md#source-checkout-and-offline-demonstration).
 
@@ -97,7 +95,7 @@ models/     yolov8n.onnx, sprites/
 
 ## Requirements
 
-Windows 10/11 x64 · ffmpeg on PATH · ~700 MB for the bundled runtime · NVIDIA GPU optional
+Windows 10/11 x64 · ffmpeg on PATH · NVIDIA GPU optional
 (DirectML also drives Intel/AMD; CPU fallback always available).
 
 ## Licence

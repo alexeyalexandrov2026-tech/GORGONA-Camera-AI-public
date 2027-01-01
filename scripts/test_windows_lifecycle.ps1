@@ -203,6 +203,11 @@ Invoke-Setup $base 'install'
 Assert-Payload $from
 $null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
 $first = Wait-Gateway $from 0
+$phoneFailed = $false
+if ($Customer -and !$Upgrade) {
+    & node "$PSScriptRoot/test_installed_phone.cjs" "$env:RUNNER_TEMP/phone-test/package" "$root\runtime\python.exe"
+    $phoneFailed = $LASTEXITCODE -ne 0
+}
 
 $markers = @{}
 $null = New-Item -ItemType Directory -Force -Path "$root\data\clips"
@@ -242,3 +247,4 @@ if ((Test-Startup) -or (Test-Path $reg) -or (Test-Path "$root\runtime\python.exe
 }
 if ($Customer) { Assert-NoRoot }
 Write-Host 'PASS uninstall, startup removal and data retention'
+if ($phoneFailed) { throw 'Installed phone pairing or Push delivery failed' }
