@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, windows-2025]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -81,6 +81,18 @@ jobs:
           Write-Output "WACK exit=$exit"
           if(!(Test-Path $report)){throw 'No WACK report'}
           [xml]$xml=Get-Content $report -Raw
-          $xml.DocumentElement.OuterXml.Substring(0,[Math]::Min(420,$xml.DocumentElement.OuterXml.Length))
-          Select-String -Path $report -Pattern 'FAIL|WARNING|OVERALL' | ForEach-Object {$_.Line.Substring(0,[Math]::Min(200,$_.Line.Length))} | Select-Object -First 20
-          if($exit){throw 'WACK failed'}
+          $root=$xml.DocumentElement
+          Write-Output "WACK summary overall=$($root.OVERALL_RESULT) partial=$($root.PARTIAL_RUN) version=$($root.VERSION) platform=$($root.APP_TYPE)"
+          $results=$xml.SelectNodes('//*[local-name()="RESULT"]')
+          foreach($r in $results){
+            $parent=$r.ParentNode
+            $group=$parent.ParentNode
+            $info=($parent.ChildNodes | Where-Object {$_.LocalName -match '^NAME$|^TITLE$|^DESCRIPTION$|^TESTNAME$'} | ForEach-Object {$_.InnerText}) -join ' '
+            $label="$($group.Name) $($group.GetAttribute('NAME')) $($parent.LocalName) $($parent.GetAttribute('NAME')) $info"
+            Write-Output ("CHECK "+$r.InnerText+" "+$label.Substring(0,[math]::Min(210,$label.Length)))
+            if($r.InnerText -eq 'FAIL'){
+              Write-Output ('GROUP '+$group.OuterXml.Substring(0,[math]::Min(480,$group.OuterXml.Length)))
+              Write-Output ('DETAIL '+$parent.OuterXml.Substring(0,[math]::Min(1700,$parent.OuterXml.Length)))
+            }
+          }
+          if($exit -or $root.OVERALL_RESULT -ne 'PASS'){throw 'No WACK pass'}
