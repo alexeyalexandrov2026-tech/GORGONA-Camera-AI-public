@@ -1,6 +1,6 @@
-# GORGONA Camera Monitor 1.2.5 for Windows x64
+# GORGONA Camera Monitor 1.2.11 for Windows x64
 
-[Download the Windows installer](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases/download/v1.2.5/GORGONA-Setup-1.2.5.exe) · [Инструкция на русском](docs/QUICKSTART.md) · [Installation and recovery](docs/INSTALLATION.md) · [Release checksums](scripts/customer_release.json)
+[Download the Windows installer](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases/download/v1.2.11/GORGONA-Setup-1.2.11.exe) · [Инструкция на русском](docs/QUICKSTART.md) · [Installation and recovery](docs/INSTALLATION.md) · [Release checksums](scripts/customer_release.json)
 
 Download directly without a GitHub account. Check SHA-256 and the pinned self-signed publisher before running Setup. Windows may block the installer. Keep Windows protection enabled. Back up config and data before upgrading in place.
 
@@ -18,7 +18,7 @@ The installer includes the runtime, FFmpeg and models. The source checkout exclu
 |---|---|
 | **Ingest** | Proprietary HD (6001/6002), RTSP, MJPEG, HTTP snapshot, ONVIF, file, synthetic |
 | **Detect** | YOLO11s with YOLOv8n fallback on ONNX Runtime, DirectML and CPU |
-| **Gate** | Optional motion gating. The 1.2.5 distribution defaults to ungated detection at up to 4 inference frames per second |
+| **Gate** | Optional motion gating. New installations allow up to 4 inferences per second in normal operation and up to 8 during activity, subject to camera rate and processing capacity |
 | **Suppress noise** | Zone include/exclude masks, temporal confirmation, per-track dedup, cooldowns |
 | **Scene health** | Black frame, frozen stream, obstruction, camera-moved, offline/online |
 | **Evidence** | Pre-event ring buffer → `before.jpg` / `detection.jpg` / `after.jpg` / `clip.mp4` / `event.json` |
