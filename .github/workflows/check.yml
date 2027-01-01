@@ -1,0 +1,24 @@
+name: Store Windows 11 validation
+on:
+  push:
+    branches: [qa/store-win11-1212]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.actor == github.repository_owner
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - name: Verify clean Windows client, SDK tools and registration state
+        shell: powershell
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000){throw 'Expected Windows 11'}
+          Write-Output "$($os.Caption) $($os.BuildNumber) $env:PROCESSOR_ARCHITECTURE"
+          if(Get-AppxPackage -Name AkivaBrowser.GORGONACameraMonitor){throw 'Package already installed'}
+          Write-Output 'PASS clean user, package absent'
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Filter appcert.exe -Recurse | Select-Object -ExpandProperty FullName
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Filter signtool.exe -Recurse | Select-Object -Last 6 -ExpandProperty FullName
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10" -Name
+          Get-ChildItem 'C:\ProgramData\Package Cache' -Recurse -Filter '*Certification*' -ErrorAction SilentlyContinue | Select-Object -First 10 -ExpandProperty Name
