@@ -6,6 +6,10 @@ on:
         description: Validate signed clean install, repair and upgrade from previous release
         type: boolean
         default: false
+      windows11:
+        description: Run only the signed customer lifecycle on Windows 11 ARM64 (x64 compatibility)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,18 +20,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        os: ${{ fromJSON(inputs.windows11 && '["windows-11-arm"]' || '["windows-2022","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     env:
-      CUSTOMER: ${{ inputs.customer }}
+      CUSTOMER: ${{ inputs.customer || inputs.windows11 }}
+      WINDOWS11: ${{ inputs.windows11 }}
       UPGRADE: ${{ inputs.customer && matrix.os == 'windows-2025' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify Windows 11 client and host architecture
+        if: inputs.windows11
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($os.ProductType -ne 1 -or $os.Caption -notmatch 'Windows 11' -or
+              [int]$os.BuildNumber -lt 22000 -or $arch.ToString() -ne 'Arm64') {
+            throw 'Expected a Windows 11 ARM64 workstation'
+          }
+          Write-Host "PASS $($os.Caption) build $($os.BuildNumber) $arch"
       - name: Download customer installers without credentials
-        if: inputs.customer
+        if: inputs.customer || inputs.windows11
         shell: pwsh
         run: |
           $release = Get-Content scripts/customer_release.json -Raw | ConvertFrom-Json
@@ -50,7 +66,7 @@ jobs:
           tar -xzf $package -C $browser.FullName
           if ($LASTEXITCODE) { throw 'Browser automation extraction failed' }
       - name: Fetch internal validation builds using expiring private links
-        if: ${{ !inputs.customer }}
+        if: ${{ !inputs.customer && !inputs.windows11 }}
         shell: pwsh
         env:
           VM_LINKS: ${{ secrets.VM_VALIDATION_ECED00D }}
@@ -67,4 +83,4 @@ jobs:
         shell: pwsh
         env:
           VM_HOST: ${{ runner.environment }}
-        run: ./scripts/test_windows_lifecycle.ps1 -Customer:($env:CUSTOMER -eq 'true') -Upgrade:($env:UPGRADE -eq 'true')
+        run: ./scripts/test_windows_lifecycle.ps1 -Customer:($env:CUSTOMER -eq 'true') -Upgrade:($env:UPGRADE -eq 'true') -Windows11:($env:WINDOWS11 -eq 'true')

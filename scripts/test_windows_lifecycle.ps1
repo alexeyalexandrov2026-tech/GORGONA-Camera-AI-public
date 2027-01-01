@@ -1,5 +1,5 @@
 # Only on an ephemeral GitHub-hosted Windows image. Never run on a customer PC.
-param([switch]$Customer, [switch]$Upgrade)
+param([switch]$Customer, [switch]$Upgrade, [switch]$Windows11)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:VM_HOST -ne 'github-hosted' -or
@@ -204,7 +204,7 @@ Assert-Payload $from
 $null = Start-Process -WindowStyle Hidden -FilePath "$root\runtime\pythonw.exe" -WorkingDirectory $root -ArgumentList ('"' + $root + '\scripts\run_service.py"')
 $first = Wait-Gateway $from 0
 $phoneFailed = $false
-if ($Customer -and !$Upgrade) {
+if ($Customer -and !$Upgrade -and !$Windows11) {
     & node "$PSScriptRoot/test_installed_phone.cjs" "$env:RUNNER_TEMP/phone-test/package" "$root\runtime\python.exe"
     $phoneFailed = $LASTEXITCODE -ne 0
 }
