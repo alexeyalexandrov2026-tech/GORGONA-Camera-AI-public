@@ -169,10 +169,11 @@ async function verify() {
         ]};
       }
       if(path==="/api/cameras/discover"){
-        if(data.max_channels!==1||data.stream!=="main")throw new Error("Unexpected recorder request");
+        if(data.max_channels!==1||!["main","sub"].includes(data.stream))throw new Error("Unexpected recorder request");
         const slot=data.first_channel;
-        slots.push(slot);
-        return {channels:[{channel:slot,ok:!reject&&[0,2,3,4,6].includes(slot),width:640,height:360,
+        slots.push(slot+":"+data.stream);
+        const available=data.stream==="main"?[0,2,3,4]:[6];
+        return {channels:[{channel:slot,ok:!reject&&available.includes(slot),width:640,height:360,
           auth_failed:reject,detail:"Login rejected"}]};
       }
       if(path==="/api/cameras/setup/identify")return {manufacturer:"Axis",model:"Fixture"};
@@ -193,19 +194,22 @@ async function verify() {
       const search=()=> $("camera-discover").onclick({target:$("camera-discover")});
       await search();
       const choices=$("discovery-list").children;
-      if(slots.join()!=="0,1,2,3,4,5,6,7"||choices.length!==5)return false;
+      const expected=["0:main","1:main","1:sub","2:main","3:main","4:main",
+        "5:main","5:sub","6:main","6:sub","7:main","7:sub"];
+      if(slots.join()!==expected.join()||choices.length!==5)return false;
       choices[4].click();
-      if(cameraSpec().channel!==6)return false;
+      if(cameraSpec().channel!==6||cameraSpec().stream!=="sub")return false;
+      $("cam-stream").value="main";
       slots.length=0;
       reject=true;
       await search();
-      if(slots.length!==1||choices.length||$("form-message").textContent!=="Login rejected")return false;
+      if(slots.join()!=="0:main"||choices.length||$("form-message").textContent!=="Login rejected")return false;
       reject=false;
       slots.length=0;
       const pending=search();
       $("stop-discovery").click();
       await pending;
-      if(slots.length!==1||choices.length)return false;
+      if(slots.join()!=="0:main"||choices.length)return false;
       $("camera-back").click();
       cards[0].querySelectorAll("button")[1].click();
       if(cameraSpec().url!=="rtsp://{host}:8554/live")return false;
