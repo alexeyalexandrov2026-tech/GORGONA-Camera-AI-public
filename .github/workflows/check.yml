@@ -7,18 +7,60 @@ permissions:
 jobs:
   test:
     if: github.actor == github.repository_owner
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - name: Verify clean Windows client, SDK tools and registration state
         shell: powershell
         run: |
           $os = Get-CimInstance Win32_OperatingSystem
-          if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000){throw 'Expected Windows 11'}
+          if($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -and ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000)){throw 'Expected Windows 11'}
           Write-Output "$($os.Caption) $($os.BuildNumber) $env:PROCESSOR_ARCHITECTURE"
           if(Get-AppxPackage -Name AkivaBrowser.GORGONACameraMonitor){throw 'Package already installed'}
           Write-Output 'PASS clean user, package absent'
-          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Filter appcert.exe -Recurse | Select-Object -ExpandProperty FullName
-          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Filter signtool.exe -Recurse | Select-Object -Last 6 -ExpandProperty FullName
-          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10" -Name
-          Get-ChildItem 'C:\ProgramData\Package Cache' -Recurse -Filter '*Certification*' -ErrorAction SilentlyContinue | Select-Object -First 10 -ExpandProperty Name
+      - name: Retrieve only the pinned private candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          $p = "$env:RUNNER_TEMP\candidate.msix"
+          $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept="application/octet-stream"}
+          $ProgressPreference='SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/984560450" -OutFile $p
+          if ((Get-FileHash -LiteralPath $p).Hash -ne '25a9e327548d9604d8581da8e63fb4ef4a5d1bd58a04224519ec99da5968ca48') {throw 'Digest mismatch'}
+          Write-Output 'PASS pinned 446575544 byte MSIX'
+      - name: Verify content and attempt native registration without changing machine trust
+        shell: powershell
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $tool=Get-ChildItem "$kit\bin\10.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          $p="$env:RUNNER_TEMP\candidate.msix"
+          & $tool.FullName unpack /p $p /d "$env:RUNNER_TEMP\payload" | Select-Object -Last 2
+          if ($LASTEXITCODE){throw 'Package invalid'}
+          Add-AppxPackage -Path $p -ErrorAction Stop
+          $app = Get-AppxPackage -Name AkivaBrowser.GORGONACameraMonitor
+          if($app.Version -ne '1.2.12.0'){throw 'Registration failed'}
+          Write-Output "PASS registration $($app.Status)"
+      - name: Run Windows App Certification Kit and report actual result
+        if: always()
+        shell: powershell
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit"
+          Get-ChildItem $kit -ErrorAction SilentlyContinue | Select-Object -First 10 -ExpandProperty Name
+          $exe="$kit\appcert.exe"
+          if(!(Test-Path $exe)){throw 'WACK is not installed'}
+          $p="$env:RUNNER_TEMP\candidate.msix"
+          $report="$env:RUNNER_TEMP\wack.xml"
+          & $exe reset
+          & $exe test -appxpackagepath $p -reportoutputpath $report
+          $exit=$LASTEXITCODE
+          Write-Output "WACK exit=$exit"
+          if(!(Test-Path $report)){throw 'No WACK report'}
+          [xml]$xml=Get-Content $report -Raw
+          $xml.DocumentElement.OuterXml.Substring(0,[Math]::Min(420,$xml.DocumentElement.OuterXml.Length))
+          Select-String -Path $report -Pattern 'FAIL|WARNING|OVERALL' | ForEach-Object {$_.Line.Substring(0,[Math]::Min(200,$_.Line.Length))} | Select-Object -First 20
+          if($exit){throw 'WACK failed'}
