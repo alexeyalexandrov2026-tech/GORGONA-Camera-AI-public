@@ -692,7 +692,7 @@ wheels = [
 
 [[package]]
 name = "gorgona"
-version = "1.1.0"
+version = "1.2.10"
 source = { editable = "." }
 dependencies = [
     { name = "acme" },

@@ -239,9 +239,16 @@
 <ol class="camera-steps" aria-label="Camera setup"><li>1 · Source</li><li>2 · Connection</li><li>3 · Review</li></ol>
 <section id="camera-pick">
 <h3>How is the camera connected?</h3>
-<p class="field-help">Local video inputs and devices advertising camera services appear here. Wireless kits may show only the recorder. Search sends no passwords and does not start playback.</p>
+<p class="field-help">Search covers local cameras, advertised network services and a compatible HD recorder connected directly by Ethernet. Search sends no passwords and does not start playback.</p>
 <button id="find-devices" class="primary" type="button">Search again</button>
 <div role="status" class="notice" id="find-status"></div><div id="found-devices"></div>
+<section id="cable-setup" class="panel cam-settings" hidden>
+<h3>Recorder connected directly to this PC?</h3>
+<p class="field-help">Use only a dedicated cable between this PC and one HD recorder. Keep Wi-Fi connected for phone alerts. Windows will ask for permission to read network headers on that cable for 18 seconds. No video is opened.</p>
+<div id="cable-status" class="notice" role="status"></div>
+<button type="button" id="cable-listen">Find recorder on cable</button>
+<button type="button" id="cable-apply" class="primary" hidden>Confirm &amp; configure Ethernet</button>
+</section>
 <div id="find-help" hidden>
 <h3>No network camera listed?</h3>
 <ol>
@@ -292,12 +299,14 @@
 </div>
 <img id="camera-preview" alt="Test frame from the selected camera" hidden/>
 <div id="camera-review" class="notice" hidden></div>
+<label id="phone-scope" class="check" hidden><input type="checkbox" id="wizard-live" checked/> Phone QR includes live view of all current and future cameras. Uncheck for Push only.</label>
 <div id="form-message" class="notice" role="status"></div>
 <div class="dialog-actions">
 <button type="button" data-close-dialog="camera-dialog">Cancel</button>
 <button id="camera-back" type="button">Back</button>
 <button id="camera-test" type="button" class="primary">Test video</button>
 <button id="camera-save" type="submit" class="primary">Save camera</button>
+<button id="save-phone" type="submit" hidden>Save &amp; show phone QR</button>
 </div></form></dialog>
 <dialog id="account-dialog" aria-labelledby="account-title"><form id="account-form">
 <h2 id="account-title">Change password on the camera</h2>

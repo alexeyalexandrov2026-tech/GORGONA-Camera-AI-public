@@ -15,7 +15,7 @@ from typing import Literal
 import psutil
 
 from ..core.errors import ConfigError, DecodeError
-from . import mdns, onboarding
+from . import cable, mdns, onboarding
 from .ffmpeg import find_ffmpeg
 
 SEARCH = onboarding._DISCOVERY
@@ -45,6 +45,7 @@ class Results:
     unavailable: list[str]
     interfaces: int
     incomplete: int = 0
+    cable_id: str = ""
 
 
 def interfaces() -> list[str]:
@@ -178,7 +179,9 @@ def find_sources() -> Results:
             unavailable.append("Additional interfaces")
         devices: dict[tuple[str, str, int, bool, int, str], Source] = {}
         incomplete = 0
-        with ThreadPoolExecutor(max_workers=17) as pool:
+        cable_id = ""
+        with ThreadPoolExecutor(max_workers=18) as pool:
+            direct = pool.submit(cable.find)
             jobs = [("Local video", pool.submit(local_devices))]
             services = []
             for address in addresses[:8]:
@@ -199,6 +202,12 @@ def find_sources() -> Results:
                 unavailable.extend(batch.unavailable)
                 incomplete += batch.incomplete
                 batches.append(batch.devices)
+            try:
+                peers, cable_id = direct.result()
+                batches.append([Source("recorder", "HD recorder", "Direct Ethernet",
+                                       host, 6002) for host in peers])
+            except (OSError, ValueError, ConfigError, subprocess.SubprocessError):
+                unavailable.append("Direct Ethernet")
             for results in batches:
                 for d in results:
                     key = d.host, d.kind, d.port, d.secure, d.channel, d.path
@@ -206,11 +215,12 @@ def find_sources() -> Results:
                         devices[key] = d
         resolved = {d.host for d in devices.values() if d.kind in ("onvif", "rtsp")}
         listed = [d for d in devices.values()
-                  if d.kind not in ("recorder", "camera") or d.host not in resolved]
+                  if d.kind not in ("recorder", "camera") or d.host not in resolved
+                  or d.via == "Direct Ethernet"]
         listed.sort(key=lambda d: (d.kind == "usb", d.host, d.kind, d.port, d.channel))
         if len(listed) > 96:
             unavailable.append("Further results beyond 96 sources")
         return Results(listed[:96], list(dict.fromkeys(unavailable)), min(len(addresses), 8),
-                       incomplete)
+                       incomplete, cable_id)
     finally:
         SEARCH.release()

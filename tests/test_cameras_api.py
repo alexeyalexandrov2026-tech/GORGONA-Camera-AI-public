@@ -282,9 +282,31 @@ async def test_camera_setup_requires_local_owner(
     monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
     allowed = await _request(api, path, method="POST", headers=OWNER, payload={})
     expected = {"devices": []} if action == "find" else {
-        "devices": [], "interfaces": 1, "unavailable": [], "incomplete": 0
+        "devices": [], "interfaces": 1, "unavailable": [], "incomplete": 0, "cable_id": ""
     }
     assert allowed.status_code == 200 and allowed.json() == expected
+
+
+async def test_direct_cable_requires_local_owner_and_no_client_address(api, monkeypatch):
+    from gorgona.api import cameras
+
+    path = "/api/cameras/setup/cable"
+    data = {"action": "apply", "confirm": True, "cable_id": "12345678-abcd-abcd-abcd-abcdef012345"}
+    calls = []
+    monkeypatch.setattr(cameras.cable, "setup", lambda g, a: calls.append(a) or {"host": "test"})
+
+    async def post(body):
+        return (await _request(api, path, method="POST", headers=OWNER, payload=body)).status_code
+
+    assert await post(data) == 403
+    monkeypatch.setattr(cameras, "local_request", lambda request: True)
+    assert await post(data) == 403
+    monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
+    for extra in ({"host": "10.0.0.2"}, {"action": "change"}, {"confirm": False},
+                  {"cable_id": "1; echo nope"}):
+        assert await post({**data, **extra}) in (400, 422)
+    assert calls == []
+    assert await post(data) == 200 and calls == [True]
     missing = await _request(api, "/api/cameras/entrance/password", method="POST",
                              headers=OWNER, payload={"authorization": "not-in-response"})
     assert missing.status_code == 422

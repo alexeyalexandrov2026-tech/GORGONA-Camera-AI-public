@@ -19,14 +19,16 @@ the event loop that is also serving MJPEG and SSE.
 from __future__ import annotations
 
 import base64
+import subprocess
 from dataclasses import asdict
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-from ..camera import discovery, onboarding
+from ..camera import cable, discovery, onboarding
 from ..config.schema import Role, ZoneConfig
 from ..core.errors import ConfigError, GorgonaError
 from ..core.types import Frame
@@ -98,6 +100,13 @@ class DiscoverRequest(BaseModel):
     max_channels: int = Field(default=8, ge=1, le=32)
     first_channel: int = Field(default=0, ge=0, le=31)
     stream: Literal["main", "sub"] = "sub"
+
+
+class CableRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    cable_id: UUID
+    action: Literal["listen", "apply"]
+    confirm: Literal[True]
 
 
 class DeviceInfo(BaseModel):
@@ -179,6 +188,16 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
             return discovery.find_sources()
         except ConfigError as exc:
             raise HTTPException(409, str(exc)) from None
+
+    @router.post("/setup/cable")
+    def direct_link(body: CableRequest, request: Request) -> dict[str, str | int]:
+        require_local_owner(request)
+        try:
+            return cable.setup(body.cable_id, body.action == "apply")
+        except ConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise HTTPException(503, "Check Ethernet settings in Windows and retry.") from exc
 
     @router.post("/setup/identify")
     def device_identity(body: DeviceInfo, request: Request) -> dict[str, str]:

@@ -9,7 +9,7 @@ async function rawRequest(path, options={}){
   // Channel probes are sequential. Allow the same budget as Test video for each slot.
   const discovery=path==="/api/cameras/discover";
   const slots=discovery?Math.max(1,Math.min(32,Number(JSON.parse(options.body).max_channels)||8)):1;
-  const timeout=path.endsWith("/password")?120000:
+  const timeout=path.endsWith("/password")||path.endsWith("/setup/cable")?130000:
     discovery||path.split("?")[0]==="/api/cameras/test"?45000*slots:15000;
   const response=await fetch(path,{signal:AbortSignal.timeout(timeout),...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});
   const data=response.status===204?{}:await response.json();
@@ -133,6 +133,8 @@ function stepCamera(step){
   $("connection-fields").hidden=step!==1;
   $("camera-review").hidden=step!==2;
   $("camera-save").hidden=step!==2&&(!editingCamera||relocating);
+  $("save-phone").hidden=step!==2||!!editingCamera||!localCableOwner;
+  $("phone-scope").hidden=$("save-phone").hidden;
   $("camera-relocate").hidden=!editingCamera;
   $("camera-test").hidden=step!==1;
   $("camera-back").hidden=step===1&&!!editingCamera;
@@ -154,6 +156,11 @@ function selectSource(kind,device){
   $("cam-username").value=$("cam-password").value="";
   $("show-login").checked=false;$("cam-password").type="password";
   $("cam-name").value=(editingCamera?.name||device?.name||device?.model||"New camera").slice(0,100);
+  if(kind==="hd_vendor"&&device?.via==="Direct Ethernet"){
+    $("cam-stream").value="main";
+    $("cam-name").value=editingCamera?.name||"Camera 1";
+    $("cam-control_port").value=6001;$("cam-stream_port").value=6002;
+  }
   if(relocating&&editingCamera?.has_credentials&&kind!=="usb"){
     $("cam-username").required=$("cam-password").required=true;
     $("cam-password").placeholder="Enter the device password again";
@@ -162,6 +169,12 @@ function selectSource(kind,device){
   message("device-identity","");
   cameraFields();
   stepCamera(1);
+  if(kind==="hd_vendor"&&device?.via==="Direct Ethernet"){
+    const saved=configuredCameras.some(c=>c.host===device.host&&c.kind===kind&&c.has_credentials&&!c.login_required&&c.control_port===6001);
+    message("form-message",saved?"Use the saved account to find channels, or enter a different login.":
+      "Enter the recorder login, then choose Find NVR channels. Only channels with video appear.");
+    $(saved?"camera-discover":"cam-username").focus();
+  }
 }
 document.querySelectorAll("[data-source]").forEach(button=>{
   button.onclick=()=>selectSource(button.dataset.source);
@@ -176,7 +189,8 @@ function showSources(devices){
   }
   let network=0,local=0;
   for(const group of groups.values()){
-    const device=group[0],usb=device.kind==="usb";
+    const direct=group.find(d=>d.via==="Direct Ethernet");
+    const device=direct||group[0],usb=device.kind==="usb";
     if(usb)local++;else network++;
     const card=document.createElement("section");
     const title=document.createElement("strong"),info=document.createElement("small");
@@ -191,7 +205,9 @@ function showSources(devices){
       button.onclick=()=>selectSource(kind,source);
       card.append(button);
     };
+    if(direct)add("Connect HD recorder","hd_vendor",direct);
     for(const d of group){
+      if(d===direct)continue;
       if(usb)add("Test local input","usb",d);
       else if(d.kind==="onvif")add("Use ONVIF · "+(d.secure?"HTTPS":"HTTP")+" "+d.port,"onvif",d);
       else if(d.kind==="rtsp")add("Use "+(d.secure?"RTSPS":"RTSP")+" · "+d.port+(d.path||" /"),"rtsp",d);
@@ -200,26 +216,60 @@ function showSources(devices){
         add("Set up RTSP","rtsp",d);
       }
     }
-    if(!usb)add("Anko / HD channels (compatible recorders only)","hd_vendor",device);
+    if(!usb&&!direct)add("Anko / HD channels (compatible recorders only)","hd_vendor",device);
     $("found-devices").append(card);
   }
   $("find-help").hidden=network>0;
   return "Network devices: "+network+" · Local inputs: "+local+".";
 }
 let pendingSources=null;
+let localCableOwner=false;
+let cableId="";
+async function setupCable(action){
+  const revision=cameraRevision;
+  if(!cableId||!localCableOwner||cameraStep!==0)return;
+  const applying=action==="apply";
+  const buttons=[$("cable-listen"),$("cable-apply"),$("find-devices")];
+  buttons.forEach(b=>b.disabled=true);
+  $("cable-apply").hidden=true;
+  message("cable-status",applying?"Approve Windows access. Checking the recorder before saving…":
+    "Approve Windows access. Listening on the cable for 18 seconds…");
+  try{
+    const result=await dashboardRequest("/api/cameras/setup/cable","POST",{action,cable_id:cableId,confirm:true});
+    if(revision!==cameraRevision)return;
+    if(applying){
+      $("cable-setup").hidden=true;
+      selectSource("hd_vendor",{host:result.host,via:"Direct Ethernet"});
+    }else{
+      message("cable-status",`Device ${result.host} · PC ${result.adapter} → ${result.local}/${result.prefix}. Confirm within two minutes to save this address only if the HD recorder responds. No gateway or DNS will be added. To reuse this port with a router, set Windows Ethernet IP assignment to Automatic (DHCP).`);
+      $("cable-apply").hidden=false;
+    }
+  }catch(error){if(revision===cameraRevision)message("cable-status",error.message,true);}
+  finally{buttons.forEach(b=>b.disabled=false);}
+}
+$("cable-listen").onclick=()=>setupCable("listen");
+$("cable-apply").onclick=()=>setupCable("apply");
 async function findSources(){
   const revision=cameraRevision;
+  cableId="";$("cable-setup").hidden=$("cable-apply").hidden=true;
+  message("cable-status","");
   $("find-devices").disabled=true;
   $("found-devices").replaceChildren();
   $("find-help").hidden=true;
   message("find-status","Looking for ONVIF, RTSP, recorders and local video inputs…");
   try{
     pendingSources??=dashboardRequest("/api/cameras/setup/sources","POST",{}).finally(()=>{pendingSources=null;});
-    const {devices,unavailable,interfaces,incomplete=0}=await pendingSources;
+    const [{devices,unavailable,interfaces,incomplete=0,cable_id=""},access]=await Promise.all([
+      pendingSources,dashboardRequest("/api/network").catch(()=>null)
+    ]);
     if(revision!==cameraRevision)return;
+    localCableOwner=!!(access?.local&&access.owner&&!access.via_internet);
+    cableId=cable_id;
+    $("cable-setup").hidden=!cableId||!localCableOwner;
     const result=showSources(devices);
     const network=devices.some(d=>d.kind!=="usb");
-    const hint=!interfaces?" Connect this computer to the recorder’s local network, then search again.":
+    const hint=cableId?" For a dedicated Ethernet cable, use the check below.":
+      !interfaces?" Connect this computer to the recorder’s local network, then search again.":
       incomplete?" Incomplete service announcements: "+incomplete+". Search again to retry.":
       !network&&!unavailable.some(x=>x!=="Local video")?" No network camera or recorder replied.":"";
     message("find-status",result+" Network interfaces: "+interfaces+"."+
@@ -447,10 +497,18 @@ function cameraSpec(){
 $("camera-form").onsubmit=async event=>{
   event.preventDefault();
   if((!editingCamera||relocating)&&cameraStep!==2){$("camera-test").click();return;}
-  const button=$("camera-save");button.disabled=true;
+  const button=$("camera-save"),phone=$("save-phone");
+  if(button.disabled)return;
+  const pair=event.submitter===phone&&!phone.hidden&&localCableOwner;
+  button.disabled=phone.disabled=true;
   try{const data=cameraSpec();await dashboardRequest(editingCamera?`/api/cameras/${encodeURIComponent(editingCamera.id)}`:"/api/cameras",editingCamera?"PATCH":"POST",data);
     $("cam-password").value="";$("camera-dialog").close();await refreshCameras();message("camera-message","Settings saved. To check notifications, open Phone and select Test beside your device.");showTab("cameras");
-  }catch(error){message("form-message",error.message,true);}finally{button.disabled=false;}
+    if(pair){
+      $("pair-live").checked=$("wizard-live").checked;
+      showTab("phone");
+      if($("pair-stage").hidden)$("pair-start").click();
+    }
+  }catch(error){message("form-message",error.message,true);}finally{button.disabled=phone.disabled=false;}
 };
 $("camera-test").onclick=async event=>{
   if(!$("camera-form").reportValidity())return;
@@ -493,12 +551,21 @@ $("camera-discover").onclick=async event=>{
   try{
     for(let slot=0;slot<total;slot++){
       message("form-message","Checking channel "+(slot+1)+" of "+total+" · Video found: "+count);
-      const result=await dashboardRequest("/api/cameras/discover","POST",{
+      const probe=stream=>dashboardRequest("/api/cameras/discover","POST",{
         host:spec.host,control_port:spec.control_port,stream_port:spec.stream_port,
-        username:spec.username,password:spec.password,stream:spec.stream,first_channel:slot,max_channels:1
+        username:spec.username,password:spec.password,stream,first_channel:slot,max_channels:1
       });
+      let stream=spec.stream;
+      let result=await probe(stream);
       if(revision!==cameraRevision)return;
-      const channel=result.channels.find(c=>c.channel===slot);
+      let channel=result.channels.find(c=>c.channel===slot);
+      if(channel&&!channel.ok&&!channel.auth_failed&&stream==="main"){
+        stream="sub";
+        message("form-message","Checking lighter stream on channel "+(slot+1)+" of "+total);
+        result=await probe(stream);
+        if(revision!==cameraRevision)return;
+        channel=result.channels.find(c=>c.channel===slot);
+      }
       if(!channel)throw new Error("Recorder did not report the requested channel.");
       if(channel.auth_failed){message("form-message",channel.detail,true);return;}
       if(!channel.ok)continue;
@@ -509,6 +576,7 @@ $("camera-discover").onclick=async event=>{
         (channel.already_configured?" — already added":" — select");
       button.disabled=channel.already_configured;
       button.onclick=()=>{
+        $("cam-stream").value=stream;
         $("cam-channel").value=slot+1;
         $("cam-name").value="Camera "+(slot+1);
         $("cam-channel").dispatchEvent(new Event("input",{bubbles:true}));

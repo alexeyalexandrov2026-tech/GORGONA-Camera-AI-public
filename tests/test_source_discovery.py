@@ -10,6 +10,11 @@ from gorgona.camera import discovery, mdns
 from gorgona.core.errors import ConfigError
 
 
+@pytest.fixture(autouse=True)
+def no_physical_network(monkeypatch):
+    monkeypatch.setattr(discovery.cable, "links", lambda: [])
+
+
 def name(value: str) -> bytes:
     return b"".join(bytes([len(part)]) + part.encode() for part in value.split(".")) + b"\0"
 
