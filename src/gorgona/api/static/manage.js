@@ -89,6 +89,12 @@ async function refreshCameras(){
       const panel=document.createElement("article");panel.className="panel cam-settings";
       panel.innerHTML=`<h3>${escapeHTML(camera.name)}</h3><p>${escapeHTML(camera.host||camera.kind)} · channel ${camera.channel+1} · ${camera.enabled?escapeHTML(camera.runtime?.state||"connecting"):"disabled"}</p><div class="toolbar"><button data-action="edit">Edit</button><button data-action="test">Test video</button><button data-action="zone">Zones</button><button data-action="toggle">${camera.enabled?"Disable":"Enable"}</button><button class="danger" data-action="delete">Delete</button></div>`;
       panel.querySelector('[data-action="edit"]').onclick=()=>editCamera(camera);
+      if(camera.kind==="hd_vendor"&&camera.host){
+        const more=document.createElement("button");
+        more.textContent="Add another channel";
+        more.onclick=()=>editCamera(null,camera);
+        panel.querySelector(".toolbar").append(more);
+      }
       if(camera.login_required){
         panel.querySelector("p").textContent="Login required on this PC. Edit credentials, then enable the camera.";
       }
@@ -117,6 +123,7 @@ function clearCameraPreview(){
 function stepCamera(step){
   if(step!==2)clearCameraPreview();
   cameraStep=step;
+  $("stop-discovery").hidden=true;
   cameraRevision++;
   document.querySelectorAll(".camera-steps li").forEach((li,i)=>{
     if(i===step)li.setAttribute("aria-current","step");else li.removeAttribute("aria-current");
@@ -191,9 +198,9 @@ function showSources(devices){
       else{
         add("Set up ONVIF","onvif",d);
         add("Set up RTSP","rtsp",d);
-        if(d.kind==="recorder")add("Compatible Anko / HD channels","hd_vendor",d);
       }
     }
+    if(!usb)add("Anko / HD channels (compatible recorders only)","hd_vendor",device);
     $("found-devices").append(card);
   }
   $("find-help").hidden=network>0;
@@ -228,8 +235,14 @@ $("camera-relocate").onclick=()=>{
   stepCamera(0);
   return findSources();
 };
-$("camera-form").addEventListener("input",()=>{
+$("camera-form").addEventListener("input",event=>{
+  if(["cam-host","cam-kind","cam-stream","cam-control_port","cam-stream_port",
+      "cam-username","cam-password","discover-count"].includes(event.target.id)){
+    $("discovery-list").replaceChildren();
+    message("form-message","");
+  }
   cameraRevision++;
+  $("stop-discovery").hidden=true;
   if(cameraStep===2)stepCamera(1);
 });
 $("camera-dialog").addEventListener("close",()=>{
@@ -371,6 +384,7 @@ function cameraFields(){
   }
   $("identify-device").hidden=kind!=="onvif";
   $("login-help").hidden=usb||relay;
+  $("discover-count").disabled=!nvr;
   $("discover-count").closest("label").style.display=nvr?"":"none";
   $("camera-discover").style.display=nvr?"":"none";
   $("cam-url").required=(relay||kind==="mjpeg")&&editingCamera?.kind!==kind;
@@ -387,7 +401,7 @@ function cameraFields(){
 }
 $("cam-onvif_https").onchange=()=>{$("cam-http_port").value=$("cam-onvif_https").checked?443:80;};
 $("cam-kind").onchange=()=>{suggestedStream="";$("cam-url").value="";$("discovery-list").replaceChildren();cameraFields();};
-function editCamera(camera=null){
+function editCamera(camera=null,recorder=null){
   relocating=false;
   suggestedStream="";
   editingCamera=camera;$("camera-form").reset();$("camera-dialog-title").textContent=camera?"Camera settings":"Add camera";
@@ -403,6 +417,15 @@ function editCamera(camera=null){
   $("found-devices").replaceChildren();message("find-status","");message("device-identity","");
   $("discovery-list").replaceChildren();cameraFields();stepCamera(camera?1:0);
   $("camera-dialog").showModal();
+  if(recorder){
+    selectSource("hd_vendor",recorder);
+    $("cam-name").value="New camera";
+    $("cam-control_port").value=recorder.control_port;
+    $("cam-stream_port").value=recorder.stream_port;
+    $("cam-stream").value=recorder.stream;
+    message("form-message","Confirm this recorder, then choose Find NVR channels.");
+    return;
+  }
   if(!camera)return findSources();
 }
 function cameraSpec(){
@@ -431,7 +454,8 @@ $("camera-form").onsubmit=async event=>{
 };
 $("camera-test").onclick=async event=>{
   if(!$("camera-form").reportValidity())return;
-  const revision=cameraRevision,data=cameraSpec();
+  const revision=++cameraRevision,data=cameraSpec();
+  $("stop-discovery").hidden=true;
   event.target.disabled=true;
   message("form-message","Checking the connection and video decoding…");
   try{
@@ -453,16 +477,49 @@ $("camera-test").onclick=async event=>{
   }catch(error){if(revision===cameraRevision)message("form-message",error.message,true);}
   finally{event.target.disabled=false;}
 };
+$("stop-discovery").onclick=()=>{
+  cameraRevision++;
+  $("stop-discovery").hidden=true;
+  message("form-message","Search stopped. The current channel check may take a moment to finish.");
+};
 $("camera-discover").onclick=async event=>{
-  const revision=cameraRevision;event.target.disabled=true;message("form-message","Checking NVR channels. Empty channels may answer slowly…");
-  try{const spec=cameraSpec();const result=await dashboardRequest("/api/cameras/discover","POST",{host:spec.host,control_port:spec.control_port,stream_port:spec.stream_port,username:spec.username,password:spec.password,max_channels:Number($("discover-count").value)});
-    if(revision!==cameraRevision)return;
-    $("discovery-list").replaceChildren();for(const channel of result.channels.filter(c=>c.ok)){
-      const button=document.createElement("button");button.type="button";button.textContent=`Channel ${channel.channel+1} (${channel.width}×${channel.height})${channel.already_configured?" — already added":" — select"}`;
-      button.disabled=channel.already_configured;button.onclick=()=>{$("cam-channel").value=channel.channel+1;$("cam-name").value=`Camera ${channel.channel+1}`;$("cam-channel").dispatchEvent(new Event("input",{bubbles:true}));message("form-message","Channel selected. Press \"Test video\".");};$("discovery-list").append(button);
-    }const count=result.channels.filter(c=>c.ok).length;
-    message("form-message",count?`Cameras found: ${count}. Choose a channel to add.`:"No channels returned video. Check the recorder type and viewing account.",!count);
-  }catch(error){message("form-message",error.message,true);}finally{event.target.disabled=false;}
+  if(!$("camera-form").reportValidity())return;
+  const revision=++cameraRevision,spec=cameraSpec(),total=Number($("discover-count").value);
+  const list=$("discovery-list");
+  list.replaceChildren();
+  let count=0;
+  event.target.disabled=true;
+  $("stop-discovery").hidden=false;
+  try{
+    for(let slot=0;slot<total;slot++){
+      message("form-message","Checking channel "+(slot+1)+" of "+total+" · Video found: "+count);
+      const result=await dashboardRequest("/api/cameras/discover","POST",{
+        host:spec.host,control_port:spec.control_port,stream_port:spec.stream_port,
+        username:spec.username,password:spec.password,stream:spec.stream,first_channel:slot,max_channels:1
+      });
+      if(revision!==cameraRevision)return;
+      const channel=result.channels.find(c=>c.channel===slot);
+      if(!channel)throw new Error("Recorder did not report the requested channel.");
+      if(channel.auth_failed){message("form-message",channel.detail,true);return;}
+      if(!channel.ok)continue;
+      count++;
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent="Channel "+(slot+1)+" ("+channel.width+"×"+channel.height+")"+
+        (channel.already_configured?" — already added":" — select");
+      button.disabled=channel.already_configured;
+      button.onclick=()=>{
+        $("cam-channel").value=slot+1;
+        $("cam-name").value="Camera "+(slot+1);
+        $("cam-channel").dispatchEvent(new Event("input",{bubbles:true}));
+        message("form-message",'Channel selected. Press "Test video".');
+      };
+      list.append(button);
+    }
+    message("form-message",count?"Cameras found: "+count+". Choose a channel to add.":
+      "No video on this stream. Check the recorder, channel count and viewing account.",!count);
+  }catch(error){if(revision===cameraRevision)message("form-message",error.message,true);}
+  finally{event.target.disabled=false;$("stop-discovery").hidden=true;}
 };
 document.querySelectorAll('[data-add-camera]').forEach(button=>button.onclick=()=>editCamera());
 document.querySelectorAll('[data-close-dialog]').forEach(button=>button.onclick=()=>$(button.dataset.closeDialog).close());

@@ -29,7 +29,7 @@ from ..config.loader import _inject_camera_secrets, stream_url
 from ..config.schema import AlertsConfig, AppConfig, CameraConfig, SecurityConfig
 from ..config.vault import protect
 from ..config.writer import camera_env_keys, save_cameras, upsert_env
-from ..core.errors import ConfigError, GorgonaError
+from ..core.errors import CameraAuthError, ConfigError, GorgonaError
 from ..core.types import Frame
 from ..obs.logging import get_logger
 
@@ -61,6 +61,7 @@ class ProbeResult:
     width: int = 0
     height: int = 0
     frame: Frame | None = field(default=None, repr=False, compare=False)
+    auth_failed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,7 @@ class DiscoveredChannel:
     codec: str = ""
     width: int = 0
     height: int = 0
+    auth_failed: bool = False
 
 
 def validate_connection(cam: CameraConfig) -> None:
@@ -264,7 +266,7 @@ class CameraController:
             cam = candidate.camera(cid)
             if cam.kind == "hd_vendor":
                 username, password = self._resolve_credentials(
-                    "", username, password, cam.host or ""
+                    "", username, password, cam.host or "", hd_port=cam.control_port
                 )
             self._persist(candidate, cam, username, password)
             self._sup.add_camera(cam)
@@ -281,7 +283,9 @@ class CameraController:
                 raise ConfigError("Enter the camera username and password on this Windows profile.")
             merged = current.model_dump(mode="json")
             if (patch.get("kind", current.kind) != current.kind
-                    or patch.get("host", current.host) != current.host):
+                    or patch.get("host", current.host) != current.host
+                    or (current.kind == "hd_vendor" and
+                        patch.get("control_port", current.control_port) != current.control_port)):
                 merged["url"] = None
                 merged["shared_login"] = False
                 if (current.username or current.password) and not (username and password):
@@ -326,7 +330,14 @@ class CameraController:
         if spec.get("kind", "hd_vendor") == "hd_vendor" or any(
             c.id == camera_id and c.kind == spec.get("kind") for c in self._cfg.cameras
         ):
-            user, pwd = self._resolve_credentials(camera_id, username, password, host)
+            hd = spec.get("kind", "hd_vendor") == "hd_vendor"
+            # New channel IDs do not yet exist. Only a matching HD control endpoint
+            # can share its saved viewing account with the new channel.
+            saved_id = camera_id if any(c.id == camera_id for c in self._cfg.cameras) else ""
+            user, pwd = self._resolve_credentials(
+                saved_id, username, password, host,
+                hd_port=int(spec.get("control_port") or 6001) if hd else None,
+            )
         else:
             user, pwd = username or "", password or ""
         if spec.get("kind", "hd_vendor") != "hd_vendor":
@@ -370,16 +381,22 @@ class CameraController:
         control_port: int = 6001,
         stream_port: int = 6002,
         max_channels: int = 8,
+        first_channel: int = 0,
+        stream: Literal["main", "sub"] = "sub",
     ) -> list[DiscoveredChannel]:
         """Walk the channel slots and report which ones actually deliver video.
 
-        The device answers the handshake on every slot it has, wired or not, so a slot only
-        counts as a camera when a sized media header comes back.
+        An empty slot may answer a handshake. Only a decoded frame counts as video.
         """
-        user, pwd = self._resolve_credentials("", username, password, host)
+        user, pwd = self._resolve_credentials(
+            "", username, password, host, hd_port=control_port
+        )
         found: list[DiscoveredChannel] = []
-        for ch in range(min(max_channels, MAX_CHANNELS)):
-            r = _probe_channel(host, control_port, stream_port, user, pwd, ch, 1)
+        if not 0 <= first_channel < MAX_CHANNELS:
+            raise ConfigError("Invalid first channel")
+        for ch in range(first_channel, min(first_channel + max_channels, MAX_CHANNELS)):
+            r = _probe_channel(host, control_port, stream_port, user, pwd, ch,
+                               0 if stream == "main" else 1)
             found.append(
                 DiscoveredChannel(
                     channel=ch,
@@ -388,8 +405,11 @@ class CameraController:
                     codec=r.codec,
                     width=r.width,
                     height=r.height,
+                    auth_failed=r.auth_failed,
                 )
             )
+            if r.auth_failed:
+                break
         return found
 
     # -- helpers -------------------------------------------------------------------------
@@ -459,13 +479,18 @@ class CameraController:
             raise
 
     def _resolve_credentials(
-        self, camera_id: str, username: str | None, password: str | None, host: str
+        self, camera_id: str, username: str | None, password: str | None, host: str,
+        *, hd_port: int | None = None,
     ) -> tuple[str, str]:
         # Never send an existing device's credentials to a newly entered, different host.
         for cam in self._cfg.cameras:
             if cam.host != host or (camera_id and cam.id != camera_id):
                 continue
+            if hd_port is not None and (cam.kind != "hd_vendor" or cam.control_port != hd_port):
+                continue
             if cam.username and cam.password:
+                if username and username != cam.username.get_secret_value() and not password:
+                    continue
                 return (
                     username or cam.username.get_secret_value(),
                     password or cam.password.get_secret_value(),
@@ -524,6 +549,8 @@ def _probe_source(source: Any) -> ProbeResult:
                     frame=frame,
                 )
         return ProbeResult(False, "No decoded video arrived before the timeout")
+    except CameraAuthError:
+        return ProbeResult(False, "Check the device login and access rights.", auth_failed=True)
     except (GorgonaError, OSError, ValueError):
         # Network libraries may include credential-bearing URLs in exception strings.
         return ProbeResult(

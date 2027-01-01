@@ -156,7 +156,8 @@ async function verify() {
   const setup = await evaluate(`(async () => {
     const real = dashboardRequest;
     const seen = [];
-    let searches = 0;
+    let searches = 0, reject = false;
+    const slots=[];
     dashboardRequest = async (path,method,data) => {
       if(path==="/api/cameras/setup/sources"){
         if(++searches===1)return {devices:[],interfaces:1,unavailable:[]};
@@ -166,6 +167,13 @@ async function verify() {
           {kind:"recorder",via:"DNS-SD",host:"192.168.1.31",name:"Recorder"},
           {kind:"usb",via:"DirectShow",channel:2,name:"<img src=x>"}
         ]};
+      }
+      if(path==="/api/cameras/discover"){
+        if(data.max_channels!==1||data.stream!=="main")throw new Error("Unexpected recorder request");
+        const slot=data.first_channel;
+        slots.push(slot);
+        return {channels:[{channel:slot,ok:!reject&&[0,2,3,4,6].includes(slot),width:640,height:360,
+          auth_failed:reject,detail:"Login rejected"}]};
       }
       if(path==="/api/cameras/setup/identify")return {manufacturer:"Axis",model:"Fixture"};
       if(path==="/api/cameras/test?preview=true"){seen.push(data.kind);return {ok:true,width:640,height:480,codec:"h264",ai:"checked",objects:0};}
@@ -181,8 +189,25 @@ async function verify() {
       if(cards.length!==3||$("found-devices").querySelector("img"))return false;
       cards[1].lastElementChild.click();
       if(cameraSpec().kind!=="hd_vendor"||cameraSpec().host!=="192.168.1.31")return false;
+      $("cam-stream").value="main";
+      const search=()=> $("camera-discover").onclick({target:$("camera-discover")});
+      await search();
+      const choices=$("discovery-list").children;
+      if(slots.join()!=="0,1,2,3,4,5,6,7"||choices.length!==5)return false;
+      choices[4].click();
+      if(cameraSpec().channel!==6)return false;
+      slots.length=0;
+      reject=true;
+      await search();
+      if(slots.length!==1||choices.length||$("form-message").textContent!=="Login rejected")return false;
+      reject=false;
+      slots.length=0;
+      const pending=search();
+      $("stop-discovery").click();
+      await pending;
+      if(slots.length!==1||choices.length)return false;
       $("camera-back").click();
-      cards[0].lastElementChild.click();
+      cards[0].querySelectorAll("button")[1].click();
       if(cameraSpec().url!=="rtsp://{host}:8554/live")return false;
       $("cam-username").value="viewer";
       if(cameraSpec().url!=="rtsp://{user}:{password}@{host}:8554/live")return false;
@@ -203,6 +228,11 @@ async function verify() {
       await $("camera-test").onclick({target:$("camera-test")});
       await $("camera-form").onsubmit({preventDefault(){}});
       if(seen.join(",")!=="onvif,usb,saved"||$("camera-dialog").open)return false;
+      editCamera(null,{host:"192.168.1.31",kind:"hd_vendor",stream:"main",control_port:6011,stream_port:6012});
+      const next=cameraSpec();
+      if(next.host!=="192.168.1.31"||next.control_port!==6011||next.stream_port!==6012||
+          next.stream!=="main"||next.password||next.username||cameraStep!==1)return false;
+      $("camera-dialog").close();
       editCamera({id:"front",name:"Front",kind:"onvif",host:"192.168.1.10",channel:0,has_credentials:true});
       await $("camera-relocate").onclick();
       $("found-devices").querySelector("button").click();

@@ -61,7 +61,7 @@ class Controller:
                  ) -> list[SimpleNamespace]:
         self.calls.append(("discover", host, kw))
         return [SimpleNamespace(channel=c, ok=True, detail="", codec="h264", width=640,
-                                height=360) for c in (0, 2)]
+                                height=360, auth_failed=False) for c in (0, 2)]
 
 
 @pytest.fixture
@@ -289,3 +289,12 @@ async def test_camera_setup_requires_local_owner(
                              headers=OWNER, payload={"authorization": "not-in-response"})
     assert missing.status_code == 422
     assert "not-in-response" not in str(missing.json())
+
+
+async def test_discover_one_slot_and_reject_invalid_range(api: Any, control: Controller) -> None:
+    for first, count, status in [(6, 1, 200), (-1, 1, 422), (31, 2, 422)]:
+        result = await _request(api, "/api/cameras/discover", method="POST", headers=OWNER,
+                                payload={"host": "10.0.0.73", "first_channel": first,
+                                         "max_channels": count})
+        assert result.status_code == status
+    assert len(control.calls) == 1 and control.calls[0][2]["first_channel"] == 6

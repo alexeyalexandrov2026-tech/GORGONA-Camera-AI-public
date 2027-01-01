@@ -152,9 +152,22 @@ def test_create_update_zone_delete_and_reload(tmp_path, monkeypatch) -> None:
     # An unknown host must not silently inherit another camera's credentials.
     assert ctl._resolve_credentials("", None, None, "192.0.2.2") == ("", "")
 
+    from unittest.mock import patch
+
+    with patch("gorgona.service.control._probe_channel") as probe:
+        spec = {"id": "new_channel", "host": "192.0.2.1", "kind": "hd_vendor", "channel": 6}
+        ctl.test(spec, None, None)
+        assert probe.call_args.args[3:5] == ("test-user", "test-password")
+        ctl.test({**spec, "control_port": 6011}, None, None)
+        assert probe.call_args.args[3:5] == ("", "")
+        ctl.test(spec, "different-account", None)
+        assert probe.call_args.args[3:5] == ("different-account", "")
+
     before = path.read_bytes()
     with pytest.raises(ConfigError):
         ctl.update("test", {"channel": 32})  # one past the one-hot channel mask
+    with pytest.raises(ConfigError, match="Re-enter"):
+        ctl.update("test", {"control_port": 6011})
     assert path.read_bytes() == before, "a rejected edit must leave the file untouched"
 
     ctl.delete("test")

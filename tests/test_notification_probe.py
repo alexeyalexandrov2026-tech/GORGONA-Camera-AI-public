@@ -49,6 +49,8 @@ def test_switched_off_notifications_are_named(notifier: WindowsNotifier,
 
 def test_enabled_notifications_are_no_problem(notifier: WindowsNotifier,
                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    answering(monkeypatch, "Unregistered")
+    assert REAL_PROBE(notifier) is None
     answering(monkeypatch, "Enabled\r\n")
     assert REAL_PROBE(notifier) is None
 

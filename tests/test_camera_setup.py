@@ -125,7 +125,7 @@ def test_onvif_quiet_link_reuses_probe_ids_and_deadline(monkeypatch):
     sock.recvfrom.side_effect = [TimeoutError(), (device_reply(host), (host, 3702)), TimeoutError()]
     monkeypatch.setattr(setup.socket, "socket", lambda *a: sock)
     monkeypatch.setattr(setup.uuid, "uuid4", iter(["one", "two"]).__next__)
-    monkeypatch.setattr(setup.time, "monotonic", iter([0, 0, 0.5, 1]).__next__)
+    monkeypatch.setattr(setup.time, "monotonic", iter([0, 0, 0.5, 0.5, 1]).__next__)
     assert [device.host for device in setup.discover()] == [host]
     sends = sock.sendto.call_args_list
     assert len(sends) == 4 and sends[2:] == sends[:2]
@@ -322,3 +322,51 @@ def test_bad_profile_disables_only_affected_camera(cameras, monkeypatch, tmp_pat
     assert not reloaded.camera("entrance").enabled
     assert reloaded.camera("entrance")._credential_error
     assert reloaded.camera("side").enabled
+
+
+def test_onvif_early_camera_does_not_cancel_recorder_retry(monkeypatch):
+    from unittest.mock import MagicMock
+
+    camera, recorder = "192.168.2.9", "192.168.2.10"
+    sock = MagicMock()
+    sock.__enter__.return_value = sock
+    sock.recvfrom.side_effect = [
+        (device_reply(camera), (camera, 3702)), TimeoutError(),
+        (device_reply(recorder), (recorder, 3702)), TimeoutError(),
+    ]
+    monkeypatch.setattr(setup.socket, "socket", lambda *a: sock)
+    monkeypatch.setattr(setup.uuid, "uuid4", iter(["one", "two"]).__next__)
+    monkeypatch.setattr(setup.time, "monotonic", iter([0, 0, 0.2, 0.5, 0.5, 1]).__next__)
+    assert [d.host for d in setup.discover()] == [camera, recorder]
+    assert sock.sendto.call_count == 4
+
+
+def test_hd_sparse_recorder_channels_and_auth_stop(monkeypatch):
+    from types import SimpleNamespace
+
+    from gorgona.camera.hd.source import HdVendorSource
+    from gorgona.core.errors import CameraAuthError
+    from gorgona.service import control
+
+    ctl = control.CameraController(SimpleNamespace(_cfg=SimpleNamespace(cameras=[], root=Path())))
+    slots = []
+
+    def channel(*args):
+        slots.append(args[-2])
+        return control.ProbeResult(slots[-1] in {0, 2, 3, 4, 6}, "fixture")
+
+    with monkeypatch.context() as m:
+        m.setattr(control, "_probe_channel", channel)
+        found = ctl.discover("192.168.2.9", "viewer", "fixture")
+        assert [c.channel + 1 for c in found if c.ok] == [1, 3, 4, 5, 7]
+        found = ctl.discover("192.168.2.9", "viewer", "fixture", first_channel=6, max_channels=1)
+        assert [c.channel for c in found if c.ok] == [6]
+
+    def reject(self):
+        slots.append(-1)
+        raise CameraAuthError("private device message")
+
+    monkeypatch.setattr(HdVendorSource, "open", reject)
+    found = ctl.discover("192.168.2.9", "viewer", "fixture")
+    assert slots.count(-1) == 1
+    assert len(found) == 1 and found[0].auth_failed and "private" not in found[0].detail

@@ -178,16 +178,16 @@ def discover_on_interface(address: str) -> list[Device]:
             now = time.monotonic()
             if now >= deadline or len(found) >= 64:
                 break
-            # One retransmission on a quiet link, with the original message IDs and deadline.
-            if not found and now >= retry_at:
+            # An early camera response says nothing about other recorders on this link.
+            if now >= retry_at:
                 for packet in probes:
                     sock.sendto(packet, group)
                 retry_at = deadline
-            sock.settimeout((deadline if found else retry_at) - now)
+            sock.settimeout(retry_at - now)
             try:
                 data, peer = sock.recvfrom(65535)
             except TimeoutError:
-                if not found and retry_at < deadline:
+                if retry_at < deadline and time.monotonic() >= retry_at:
                     continue
                 break
             device = parse_match(data, peer[0], video_id, device_id)

@@ -25,7 +25,20 @@ log = get_logger("ALERT", "gorgona.alert.windows")
 _CREATE_NO_WINDOW = 0x08000000
 _APP_ID = APP_ID
 
-_PS_TEMPLATE = """
+# Windows may not create the per-app setting until the first toast is submitted.
+# Only ERROR_NOT_FOUND allows that first attempt. Never ignore a disabled setting.
+_PS_SETTING = """
+function Read-GorgonaSetting($notifier) {
+    try {
+        return $notifier.get_Setting().ToString()
+    } catch {
+        if ($_.Exception.GetBaseException().HResult -ne -2147023728) { throw }
+        return 'Unregistered'
+    }
+}
+"""
+
+_PS_TEMPLATE = _PS_SETTING + """
 $ErrorActionPreference = 'Stop'
 $managerType = 'Windows.UI.Notifications.ToastNotificationManager, ' +
     'Windows.UI.Notifications, ContentType=WindowsRuntime'
@@ -36,20 +49,27 @@ $doc = New-Object Windows.Data.Xml.Dom.XmlDocument
 $doc.LoadXml($xml)
 $toast = New-Object Windows.UI.Notifications.ToastNotification $doc
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{APP_ID}')
-if ($notifier.Setting.ToString() -ne 'Enabled') {
-    throw ('Windows notifications disabled: ' + $notifier.Setting.ToString())
+$setting = Read-GorgonaSetting $notifier
+if ($setting -notin 'Enabled', 'Unregistered') {
+    throw ('Windows notifications disabled: ' + $setting)
 }
 $notifier.Show($toast)
+if ($setting -eq 'Unregistered') {
+    $fresh = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{APP_ID}')
+    if ((Read-GorgonaSetting $fresh) -ne 'Enabled') {
+        throw 'Windows notification registration was not confirmed'
+    }
+}
 """
 
 # The same question the toast script asks before showing anything - and nothing shown.
-_PS_PROBE = """
+_PS_PROBE = _PS_SETTING + """
 $ErrorActionPreference = 'Stop'
 $managerType = 'Windows.UI.Notifications.ToastNotificationManager, ' +
     'Windows.UI.Notifications, ContentType=WindowsRuntime'
 $null = [Type]::GetType($managerType)
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{APP_ID}')
-Write-Output $notifier.Setting.ToString()
+Write-Output (Read-GorgonaSetting $notifier)
 """
 
 
@@ -93,7 +113,7 @@ class WindowsNotifier:
             return None
         lines = proc.stdout.strip().splitlines() if proc.returncode == 0 else []
         setting = lines[-1].strip() if lines else ""
-        if not setting or setting == "Enabled":
+        if not setting or setting in {"Enabled", "Unregistered"}:
             return None
         return f"Windows notifications disabled: {setting}"
 

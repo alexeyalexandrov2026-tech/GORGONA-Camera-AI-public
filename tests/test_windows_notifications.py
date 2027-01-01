@@ -56,3 +56,30 @@ def test_windows_rejection_is_reported_and_temp_script_removed(notifier, monkeyp
     with pytest.raises(RuntimeError, match='notifications disabled'):
         notifier.send(payload('Test'))
     assert list(notifier._tmp.glob('toast_*.ps1')) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_first_toast_setting_only_handles_missing_registration():
+    import subprocess
+
+    from gorgona.alerting.windows import _PS_SETTING
+
+    script = _PS_SETTING + """
+$ErrorActionPreference = 'Stop'
+class MissingSetting {
+    [string] get_Setting() {
+        throw [Runtime.InteropServices.COMException]::new('missing', -2147023728)
+    }
+}
+class DeniedSetting {
+    [string] get_Setting() {
+        throw [Runtime.InteropServices.COMException]::new('denied', -2147024891)
+    }
+}
+if ((Read-GorgonaSetting ([MissingSetting]::new())) -ne 'Unregistered') {exit 1}
+try {Read-GorgonaSetting ([DeniedSetting]::new()); exit 2}
+catch {if ($_.Exception.GetBaseException().HResult -ne -2147024891) {exit 3}}
+exit 0
+"""
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                   check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)

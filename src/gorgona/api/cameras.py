@@ -96,6 +96,8 @@ class DiscoverRequest(BaseModel):
     username: str | None = None
     password: str | None = None
     max_channels: int = Field(default=8, ge=1, le=32)
+    first_channel: int = Field(default=0, ge=0, le=31)
+    stream: Literal["main", "sub"] = "sub"
 
 
 class DeviceInfo(BaseModel):
@@ -276,6 +278,8 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
     @router.post("/discover")
     def discover(req: DiscoverRequest, request: Request) -> dict[str, Any]:
         require_write(request)
+        if req.first_channel + req.max_channels > 32:
+            raise HTTPException(status_code=422, detail="Channel range exceeds 32")
         found = controller().discover(
             req.host,
             req.username,
@@ -283,6 +287,8 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
             control_port=req.control_port,
             stream_port=req.stream_port,
             max_channels=req.max_channels,
+            first_channel=req.first_channel,
+            stream=req.stream,
         )
         taken = {
             (c.host, c.channel) for c in state.config.cameras if c.host and c.kind == "hd_vendor"
@@ -296,6 +302,7 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
                     "codec": c.codec,
                     "width": c.width,
                     "height": c.height,
+                    "auth_failed": c.auth_failed,
                     "already_configured": (req.host, c.channel) in taken,
                 }
                 for c in found
