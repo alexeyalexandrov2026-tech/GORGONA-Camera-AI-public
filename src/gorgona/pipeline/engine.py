@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from ..ai.describe import Description, describe
 from ..ai.enrich import ALERT_WAIT_S, Enricher, Job
 from ..ai.human_parts_worker import HumanPartsWorker
+from ..ai.inference import InferenceService
 from ..ai.scene import SceneAnalyzer
 from ..ai.verify import moment_crop, moment_look
 from ..camera.registry import build_source
@@ -59,9 +60,6 @@ log = get_logger("SYSTEM", "gorgona.engine")
 # and the reconnect delay keeps growing, so a flapping device is backed off instead of hammered.
 STABLE_STREAM_S = 60.0
 
-# How often the live view looks for a new frame. It always shows the newest one: a queue that
-# spaced frames out evenly added up to a second of delay and was reverted on 16 September.
-PREVIEW_POLL_S = 0.02
 OVERLAY_MAX_AGE_S = 2.0  # detection boxes older than this are not drawn over the live video
 
 AlertSink = Callable[[Event, bytes | None], None]
@@ -99,6 +97,12 @@ class CameraStatus:
     codec: str = "-"
     resolution: str = "-"
     capture_fps: float = 0.0
+    source_fps: float = 0.0
+    nominal_fps: float | None = None
+    encoder_limit_fps: float | None = None
+    max_fps: float | None = None
+    recording_fps: float = 0.0
+    inference_budget_fps: float = 0.0
     inference_fps: float = 0.0
     inference_ms: float = 0.0
     frames: int = 0
@@ -172,6 +176,8 @@ class CameraPipeline:
         self.live_hd: OnDemandLive | None = OnDemandLive(cam) if cam.kind == "hd_vendor" else None
         self._cap_fps = WindowRate()
         self._inf_fps = WindowRate()
+        self._preview_ready = threading.Event()
+        self._motion_until = self._threat_until = 0.0
         self._status = CameraStatus(camera_id=cam.id, name=cam.name)
         self._backoff = ExponentialBackoff(
             base=cam.reconnect.base_s,
@@ -276,12 +282,22 @@ class CameraPipeline:
                     source.attach_live(self.live)
                 if self._cam.kind == "hd_vendor":
                     self._sm.transition(CameraState.AUTHENTICATING)
+                if (self._app.events.save_clip and isinstance(self._recorder, Recorder)
+                        and self._cam.kind in {"hd_vendor", "rtsp", "rtmp", "srt", "file",
+                                               "onvif", "snapshot", "mjpeg"}):
+                    source.packet_sink = self._recorder.packet_sink(self._cam.id)
                 source.open()
+                if (isinstance(self._recorder, Recorder)
+                        and getattr(source, "packet_sink", None) is None):
+                    self._recorder.disconnect(self._cam.id)
                 if self._stop.is_set():
                     # A concurrent stop may have interrupted open before all resources existed.
                     source.close()
                     break
                 info = source.info
+                self._status.nominal_fps = info.extra.get("fps") or None
+                self._status.max_fps = info.extra.get("max_fps")
+                self._status.encoder_limit_fps = info.extra.get("encoder_limit_fps")
                 missing = info.extra.get("missing_sprites") or []
                 self._stream_detail = ("Demo missing sprites: " + ", ".join(missing)
                                        if missing else "")
@@ -322,6 +338,8 @@ class CameraPipeline:
                 self._reset_backoff_if_stream_held(stream_started)
             finally:
                 self._release_source()
+                if isinstance(self._recorder, Recorder):
+                    self._recorder.disconnect(self._cam.id)
             if not self._stop.is_set():
                 self._sleep_backoff()
 
@@ -329,10 +347,8 @@ class CameraPipeline:
         last_frame_t = monotonic()
         offline_marked = False
         fps = max(1.0, self._cam.target_fps)
-        # The device pushes frames at its own rate (25-30 fps here), but every frame handed to
-        # the recorder costs a JPEG encode. With several cameras that dominates the CPU and
-        # starves the detector, so feed the pre-event ring at target_fps and drop the rest.
-        # Counting and `_latest` stay on every frame: both are cheap and wanted fresh.
+        # Bound CPU work for the small browser-compatible clip. Encoded packets are
+        # already in the native ring regardless of how often we sample decoded frames.
         record_interval = 1.0 / fps
         last_record_t = 0.0
         while not self._stop.is_set():
@@ -365,7 +381,7 @@ class CameraPipeline:
             if self._sm.state is CameraState.DEGRADED:
                 self._sm.transition(CameraState.STREAMING)
             HEALTH.set(self._health_name, Status.OK, "streaming")
-            # feed recorder at target_fps (smooth enough for a clip) and publish latest
+            # Sample the compatibility clip only. Original packets bypass this path.
             if now - last_record_t >= record_interval:
                 last_record_t = now
                 recording = Stopwatch()
@@ -374,6 +390,7 @@ class CameraPipeline:
                                         recording.elapsed_ms())
             with self._latest_lock:
                 self._latest = frame
+            self._preview_ready.set()
 
     def _to_offline(self, detail: str) -> None:
         HEALTH.set(self._health_name, Status.DOWN, detail[:120])
@@ -404,7 +421,7 @@ class CameraPipeline:
 
     # -- analysis -----------------------------------------------------------------------
     def _analysis_loop(self) -> None:
-        min_interval = 1.0 / max(1.0, self._app.ai.max_infer_fps)
+        min_interval = 1.0 / self._app.ai.max_infer_fps
         # Motion and scene analysis run on every frame they are given, so they must be given
         # no more than target_fps - whatever rate the source happens to deliver. Without this a
         # 30 fps camera costs four times the work of the 8 fps it was configured for.
@@ -459,6 +476,24 @@ class CameraPipeline:
             assert self._engine is not None
             self._engine.set_zones(self._zones)
 
+    def _interval(self, now: float, moving: bool, minimum: float) -> float:
+        ai = self._app.ai
+        service = self._detector
+        if not ai.adaptive_inference or not isinstance(service, InferenceService):
+            return minimum
+        if moving:
+            self._motion_until = now + 2
+        priority = 4 if now < self._threat_until else 2 if now < self._motion_until else 1
+        limit = min(1 / minimum, self._cam.target_fps)
+        if priority > 1 and ai.burst_infer_fps:
+            limit = min(self._cam.target_fps, max(limit, min(limit * priority, ai.burst_infer_fps)))
+        if priority == 1 and ai.motion_gated and ai.idle_infer_interval_s:
+            limit = min(limit, 1 / ai.idle_infer_interval_s)
+        fps = service.budget.allocate(self._cam.id, now, limit, priority,
+                                      service.model_ms, service.wait_ms)
+        self._status.inference_budget_fps = round(fps, 2)
+        return 1 / fps
+
     def _analyze(self, frame: Frame, min_interval: float) -> None:
         self._ensure_scene_components(frame)
         assert self._zones is not None and self._engine is not None
@@ -485,11 +520,14 @@ class CameraPipeline:
             [] if signals.is_black or signals.is_obstructed else motion.regions)
 
         detections: list[Detection] = []
+        min_interval = self._interval(now, motion.active and not (
+            signals.is_black or signals.is_obstructed), min_interval)
         run_ai = (
             self._detector is not None
             and self._app.ai.enabled
             and (
                 (self._app.ai.motion_gated and motion.active)
+                or now < max(self._motion_until, self._threat_until)
                 or (not self._app.ai.motion_gated)
                 or (now - self._last_infer >= self._app.ai.idle_infer_interval_s)
             )
@@ -563,7 +601,8 @@ class CameraPipeline:
     def _preview_loop(self) -> None:
         last_seq = -1
         while not self._stop.is_set():
-            self._stop.wait(timeout=PREVIEW_POLL_S)
+            self._preview_ready.wait(timeout=0.04)
+            self._preview_ready.clear()
             with self._latest_lock:
                 frame = self._latest
                 detections = self._last_detections
@@ -650,6 +689,8 @@ class CameraPipeline:
         if earlier:  # the way the visit came, for the alert: "Route: Driveway → Backyard (pool)"
             ev.metadata["visit_trail"] = [s.camera_name for s in earlier] + [self._cam.name]
         ev.severity = SEVERITY_FOR_LEVEL[threat.level]
+        if ev.severity.rank >= 2:
+            self._threat_until = monotonic() + 8
         if self._visits is not None:
             try:
                 self._visits.record(ev.visit_id, sighting)
@@ -669,6 +710,8 @@ class CameraPipeline:
                  threat.score, "; ".join(threat.reasons))
 
     def _on_event(self, ev: Event, frame: Frame | None, detections: list[Detection]) -> None:
+        if ev.severity.rank >= 2 and frame is not None:
+            self._threat_until = monotonic() + 8
         self._status.last_event_wall_ms = ev.started_wall_ms
         if self._rules_version is not None:
             try:
@@ -817,8 +860,16 @@ class CameraPipeline:
         age = max(0.0, monotonic() - latest.monotonic_ts) if latest is not None else 1e9
         status = replace(self._status, state=self._sm.state.value, last_frame_age=age,
                          recording=self._recorder.is_recording(self._cam.id))
+        status.source_fps = status.capture_fps
+        if isinstance(self._recorder, Recorder):
+            source, status.recording_fps = self._recorder.rates(self._cam.id)
+            if source is not None:
+                status.source_fps = source
+        if status.ai_active:
+            status.inference_fps = round(self._inf_fps.value, 1)
         if age > self._app.events.offline_seconds:
             status.capture_fps = 0.0
+            status.source_fps = 0.0
             status.inference_fps = 0.0
             status.ai_active = False
         return status

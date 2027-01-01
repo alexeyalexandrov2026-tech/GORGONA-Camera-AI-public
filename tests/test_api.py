@@ -646,6 +646,19 @@ async def test_startup_binds_loop_so_worker_threads_reach_subscribers(
 # ======================================================================================
 # GET /api/events/{id}/evidence/{which}  — path-traversal guard
 # ======================================================================================
+async def test_original_needs_verified_recording_and_uses_fixed_path(
+        app: Any, store: EventStore, data_paths: Any) -> None:
+    ev = add_event(store)
+    folder = data_paths.event_dir(ev.event_id, ev.started_wall_ms)
+    (folder / "original.mp4").write_bytes(b"verified")
+    endpoint = f"/api/events/{ev.event_id}/evidence/original"
+    assert (await _request(app, endpoint)).status_code == 404
+    store.update_paths(ev.event_id, status="closed", original={"status": "saved"})
+    response = await _request(app, endpoint)
+    assert response.status_code == 200
+    assert response.body == b"verified"
+
+
 async def test_evidence_serves_file_inside_events_dir(app: Any, store: EventStore,
                                                       data_paths: Any) -> None:
     snap = data_paths.events_dir / "2024-01-01" / "event_abc" / "snapshot.jpg"

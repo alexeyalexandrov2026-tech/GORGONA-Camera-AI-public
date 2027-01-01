@@ -296,11 +296,11 @@ setInterval(()=>{
   if(!q||!video.videoWidth)return;
   const now=performance.now();
   if(hdFrames){
-    const fps=(q.totalVideoFrames-hdFrames.count)/((now-hdFrames.at)/1000);
+    const fps=Math.max(0,q.totalVideoFrames-q.droppedVideoFrames-hdFrames.count)/((now-hdFrames.at)/1000);
     document.getElementById("hd-info").textContent=
       `${video.videoWidth}×${video.videoHeight} · ${fps.toFixed(1)} fps · latency ${(video.liveLag||0).toFixed(1)} s`;
   }
-  hdFrames={count:q.totalVideoFrames,at:now};
+  hdFrames={count:q.totalVideoFrames-q.droppedVideoFrames,at:now};
 },1000);
 
 // ---- detection boxes over the live video ----
@@ -371,6 +371,7 @@ pollOverlay();
 requestAnimationFrame(drawOverlays);
 
 function startPreview(img,id,card){
+  img.addEventListener("load",()=>{card.previewFrames+=1;});
   // One bounded request and one displayed Blob per camera; release each replaced image.
   let timer,objectURL=null,etag="",failures=0;
   const next=delay=>{clearTimeout(timer);timer=setTimeout(refresh,delay);};
@@ -404,6 +405,18 @@ function startPreview(img,id,card){
   refresh();
 }
 
+function viewRate(card,video){
+  const now=performance.now();
+  const quality=card.liveActive?video.getVideoPlaybackQuality?.():null;
+  const frames=quality?quality.totalVideoFrames-quality.droppedVideoFrames:card.previewFrames;
+  const previous=card.viewSample;
+  card.viewSample={now,frames,live:card.liveActive};
+  if(NO_MEDIA||!liveTabVisible()||(card.liveActive&&!quality)||!previous||
+     previous.live!==card.liveActive||frames<previous.frames||now<=previous.now||
+     now-previous.now>10000)return "—";
+  return ((frames-previous.frames)*1000/(now-previous.now)).toFixed(1);
+}
+
 function renderCams(cams, s){
   const grid=document.getElementById("cam-grid");
   for(const id of Object.keys(camCards)){if(!cams.some(c=>c.id===id)){camCards[id].remove();delete camCards[id];}}
@@ -416,15 +429,20 @@ function renderCams(cams, s){
         <div class="vidwrap"><video data-k="video" class="hidden" muted autoplay playsinline></video><canvas data-k="boxes" class="boxes hidden"></canvas><img data-k="img"/><div class="offline hidden" data-k="off">OFFLINE</div></div>
         <div class="stats">
           <div class="stat"><div class="k">State</div><div class="v" data-k="state">—</div></div>
-          <div class="stat"><div class="k">Capture</div><div class="v" data-k="cfps">—<small> fps</small></div></div>
-          <div class="stat"><div class="k">AI</div><div class="v" data-k="ims">—<small> ms</small></div></div>
+          <div class="stat"><div class="k">Profile max FPS</div><div class="v" data-k="maxfps">—</div></div>
+          <div class="stat"><div class="k">AI latency</div><div class="v" data-k="ims">—<small> ms</small></div></div>
           <div class="stat"><div class="k">Reconnects</div><div class="v" data-k="rc">0</div></div>
+          <div class="stat"><div class="k">Camera FPS</div><div class="v" data-k="cfps">—</div></div>
+          <div class="stat"><div class="k">View FPS</div><div class="v" data-k="vfps">—</div></div>
+          <div class="stat"><div class="k">Recording FPS</div><div class="v" data-k="rfps">—</div></div>
+          <div class="stat"><div class="k">AI FPS</div><div class="v" data-k="afps">—</div></div>
         </div>
         <div class="cam-net hidden" data-k="net"></div>`;
       grid.appendChild(card);
       camCards[c.id]=card;
       const img=card.querySelector('[data-k=img]');
       card.liveActive=false;
+      card.previewFrames=0;
       const wrap=card.querySelector(".vidwrap");
       if(NO_MEDIA){
         const note=el("div","offline");
@@ -443,7 +461,13 @@ function renderCams(cams, s){
     if(!NO_MEDIA)card.querySelector(".vidwrap").setAttribute("aria-label","Open "+c.name+" in HD");
     q("res").textContent=c.transport+" "+(c.resolution||"");
     q("state").textContent=c.state;
-    q("cfps").innerHTML=c.capture_fps.toFixed(1)+'<small> fps</small>';
+    q("cfps").textContent=(c.source_fps??c.capture_fps).toFixed(1);
+    q("cfps").title="Decoded "+c.capture_fps.toFixed(1)+" fps · Encoder limit "+(c.encoder_limit_fps??"—")+" · Nominal "+(c.nominal_fps??"—");
+    q("maxfps").textContent=c.max_fps??"—";
+    q("maxfps").title=c.max_fps?"Reported by this profile":"Device did not report a maximum";
+    q("vfps").textContent=viewRate(card,q("video"));
+    q("rfps").textContent=c.recording?(c.recording_fps??0).toFixed(1):"Idle";
+    q("afps").textContent=(c.inference_fps??0).toFixed(1);
     q("ims").innerHTML=(c.inference_ms||0).toFixed(0)+'<small> ms</small>';
     q("rc").textContent=c.reconnects;
     CAM_NAMES[c.id]=c.name;
@@ -1011,6 +1035,20 @@ async function openEvent(id){
     });
     const clip=document.getElementById("m-clip");
     clip.innerHTML = e.clip_path&&!NO_MEDIA? `<video controls src="${escapeHTML("/api/events/"+encodeURIComponent(id)+"/evidence/clip")}"></video>`:"";
+    if(!NO_MEDIA&&e.metadata?.original){
+      const original=e.metadata.original;
+      if(original.status==="saved"){
+        const link=el("a");
+        link.href="/api/events/"+encodeURIComponent(id)+"/evidence/original";
+        link.download="original.mp4";
+        link.textContent=`Download original · ${original.frames} frames · ${original.fps} fps`;
+        clip.appendChild(link);
+      }else{
+        const note=el("p","muted");
+        note.textContent="Original unavailable · "+original.status;
+        clip.appendChild(note);
+      }
+    }
     const kv=document.getElementById("m-kv");
     const details=(e.metadata&&e.metadata.ai_details)||{};
     const lines=[...(details.people||[]),...(details.vehicles||[]),details.notes||""].filter(Boolean);

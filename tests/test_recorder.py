@@ -49,6 +49,27 @@ def recorder(data_paths: DataPaths, store: Store, **events: Any) -> Recorder:
     return Recorder(config, StorageConfig(), data_paths, store)  # type: ignore[arg-type]
 
 
+def test_original_counter_excludes_gaps_and_idle_time(data_paths):
+    from gorgona.camera.base import VideoPacket
+
+    rec = recorder(data_paths, Store(), save_snapshot=False, post_event_s=20)
+    push = rec.packet_sink("cam1")
+    start = monotonic() - 1
+    for i in range(6):
+        push(VideoPacket(b"packet", "h264", i == 0, i, 1000000 + i * 100000, start))
+    assert rec.rates("cam1") == (10.0, 0)
+    ev = event()
+    rec.trigger(ev, frame(), [], 8)
+    try:
+        assert rec.rates("cam1") == (10.0, 10.0)
+        push(VideoPacket(b"packet", "h264", False, 8, 1800000, start + 0.8))
+        assert rec.rates("cam1") == (7.5, 0)
+    finally:
+        rec.flush_all()
+    assert ev.metadata["original"]["status"] == "discontinuity"
+    assert not rec.is_recording("cam1")
+
+
 def test_the_ring_holds_the_pre_event_seconds_and_a_little_more(data_paths: DataPaths) -> None:
     rec = recorder(data_paths, Store(), pre_event_s=3.0)
     for seq in range(200):

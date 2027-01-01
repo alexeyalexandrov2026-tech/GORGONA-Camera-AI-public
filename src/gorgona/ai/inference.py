@@ -64,6 +64,35 @@ class _Request:
     executions: tuple[Execution, ...] = ()
 
 
+class FrameBudget:
+    """Weighted fair sharing of measured detector capacity, including CPU fallback."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._requests: dict[str, tuple[float, float, int]] = {}
+
+    def allocate(self, camera: str, now: float, demand: float, weight: int,
+                 model_ms: float, wait_ms: float) -> float:
+        with self._lock:
+            self._requests[camera] = (now, demand, weight)
+            for name, (last, _, _) in list(self._requests.items()):
+                if now - last > 3:
+                    del self._requests[name]
+            active = list(self._requests.values())
+        if model_ms <= 0:
+            return demand
+        # Reserve headroom for secondary crops and slow batches. Do not charge the full
+        # queue wait as GPU time, which would count other cameras' work twice.
+        capacity = (700 if wait_ms > 2 * model_ms else 900) / model_ms
+        shares = sum(row[2] for row in active)
+        for _, limit, priority in sorted(active, key=lambda row: row[1] / row[2]):
+            if limit * shares >= capacity * priority:
+                return min(demand, capacity * weight / shares)
+            capacity -= limit
+            shares -= priority
+        return demand
+
+
 class InferenceService:
     """The detector for every pipeline: :meth:`detect` may be called from any thread."""
 
@@ -86,6 +115,7 @@ class InferenceService:
         self._last_gpu_retry = float("-inf")
         # What the dashboard shows: model time per frame, frames per run, time spent waiting.
         self.model_ms = 0.0
+        self.budget = FrameBudget()
         self.frames_per_run = 1.0
         self.wait_ms = 0.0
         self._thread = threading.Thread(target=self._run, name="inference", daemon=True)

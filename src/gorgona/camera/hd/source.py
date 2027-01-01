@@ -10,10 +10,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...config.schema import CameraConfig
+from ...core.clock import monotonic
 from ...core.errors import CameraAuthError, CameraError
 from ...core.types import Frame
 from ...obs.logging import get_logger
-from ..base import CameraSource, SourceInfo
+from ..base import CameraSource, SourceInfo, VideoPacket
 from ..ffmpeg import FfmpegJpegReader
 from .client import HdClient, HdParams
 
@@ -55,6 +56,9 @@ class HdVendorSource(CameraSource):
     def _feed(self, data: bytes) -> None:
         assert self._client is not None and self._client.media_header is not None
         header = self._client.media_header
+        if self.packet_sink is not None:
+            self.packet_sink(VideoPacket(data, header.codec, header.keyframe,
+                                         header.sequence, header.capture_us, monotonic()))
         self._tap_live(data, header)
         if self._reader is None:
             self._reader = FfmpegJpegReader(

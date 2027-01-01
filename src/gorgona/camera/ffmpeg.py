@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import threading
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -29,10 +30,12 @@ from ..core.clock import monotonic, wall_ms
 from ..core.errors import DecodeError
 from ..core.types import BGRImage, Frame
 from ..obs.logging import get_logger
+from .base import VideoPacket
+from .packet_stream import read_mjpeg, read_packets
 
 log = get_logger("STREAM", "gorgona.ffmpeg")
 
-_CREATE_NO_WINDOW = 0x08000000  # Windows: don't pop a console for the child
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 RATE_WINDOW_S = 3.0  # FfmpegJpegReader thins to output_fps averaged over this long
 
 
@@ -139,6 +142,8 @@ class FfmpegRawReader:
             raise DecodeError("FfmpegRawReader requires positive width/height")
         self.camera_id = camera_id
         self._input_args = input_args
+        self.packet_sink: Callable[[VideoPacket], None] | None = None
+        self.mjpeg_copy = False
         self.width = width
         self.height = height
         self._frame_bytes = width * height * 3
@@ -160,7 +165,15 @@ class FfmpegRawReader:
         if not self._feed_stdin:
             cmd.append("-nostdin")
         cmd += self._input_args
-        cmd += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-an", "pipe:1"]
+        cmd += ["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                "-an", "pipe:1"]
+        if self.packet_sink is not None:
+            # Reserve stderr exclusively for the muxer. Never log binary data or URLs.
+            cmd[cmd.index("warning")] = "quiet"
+            cmd += ["-nostats", "-map", "0:v:0", "-c:v", "copy"]
+            cmd += (["-f", "mjpeg"] if self.mjpeg_copy else [
+                "-f", "mpegts", "-mpegts_flags", "+pat_pmt_at_frames"])
+            cmd += ["-flush_packets", "1", "pipe:2"]
         self._proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE if self._feed_stdin else subprocess.DEVNULL,
@@ -182,6 +195,17 @@ class FfmpegRawReader:
     def _drain_stderr(self) -> None:
         proc = self._proc
         if proc is None or proc.stderr is None:
+            return
+        if self.packet_sink is not None:
+            try:
+                read = read_mjpeg if self.mjpeg_copy else read_packets
+                read(proc.stderr, self.packet_sink)
+            except (ValueError, OSError):
+                if not self._stop.is_set():
+                    log.error("Camera %s original stream interrupted", self.camera_id)
+                    self.packet_sink(VideoPacket(b"", "", False, 0, 0, monotonic()))
+                    while not self._stop.is_set() and proc.stderr.read(65536):
+                        pass
             return
         for raw in iter(proc.stderr.readline, b""):
             if self._stop.is_set():
@@ -320,6 +344,8 @@ class FfmpegJpegReader:
             self._input_fmt,
             "-i",
             "pipe:0",
+            "-fps_mode",
+            "passthrough",
             "-f",
             "image2pipe",
             "-vcodec",

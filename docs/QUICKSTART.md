@@ -1,4 +1,4 @@
-# GORGONA Camera Monitor 1.2.10 для Windows x64
+# GORGONA Camera Monitor 1.2.11 для Windows x64
 
 [Опубликованные версии, подписи и контрольные суммы](https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/releases). Проверьте номер версии установщика.
 

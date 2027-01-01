@@ -766,6 +766,7 @@ class EventStore:
         ended_wall_ms: int | None = None,
         status: str | None = None,
         recording_reason: str | None = None,
+        original: dict[str, object] | None = None,
     ) -> None:
         sets: list[str] = []
         params: dict[str, Any] = {"event_id": event_id}
@@ -788,6 +789,8 @@ class EventStore:
             )
             if recording_reason is not None:
                 self._merge_metadata_locked(event_id, {"recording_reason": recording_reason})
+            if original is not None:
+                self._merge_metadata_locked(event_id, {"original": original})
             self._queue_cloud_locked(event_id)
 
     def update_metadata(self, event_id: str, metadata: dict[str, Any]) -> None:

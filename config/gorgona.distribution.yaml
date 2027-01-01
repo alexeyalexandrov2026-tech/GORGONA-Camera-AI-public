@@ -7,6 +7,8 @@ ai:
   fallback_model_path: models/yolov8n.onnx
   providers: [directml, cpu]
   max_infer_fps: 4
+  adaptive_inference: true
+  burst_infer_fps: 8
   motion_gated: false
   person_conf_threshold: 0.25
   human_parts_enabled: true

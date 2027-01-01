@@ -33,6 +33,10 @@ class UsbSource(CameraSource):
                 capture = cv2.VideoCapture(self._index, backend)
                 if capture.isOpened():
                     self._capture = capture
+                    if hasattr(capture, "get"):
+                        fps = capture.get(cv2.CAP_PROP_FPS)
+                        if 0 < fps <= 1000:
+                            self._info.extra["fps"] = round(fps, 2)
                     return
                 capture.release()
         raise CameraConnectError("Cannot open camera. Check device number, access and other apps.")
@@ -45,7 +49,8 @@ class UsbSource(CameraSource):
             if not ok or image is None or image.ndim != 3 or image.shape[2] != 3:
                 raise CameraError("USB frame unavailable")
             self._info = SourceInfo(transport="usb", codec="BGR", decoder="OpenCV",
-                                    width=image.shape[1], height=image.shape[0])
+                                    width=image.shape[1], height=image.shape[0],
+                                    extra=self._info.extra)
             self._seq += 1
             return Frame(camera_id=self.camera_id, seq=self._seq, image=cast(BGRImage, image),
                          monotonic_ts=monotonic(), wall_ms=wall_ms())

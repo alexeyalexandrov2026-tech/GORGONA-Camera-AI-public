@@ -466,6 +466,31 @@ def _soap_reply(body: str) -> requests.Response:
     return reply
 
 
+@pytest.mark.parametrize("available", [True, False])
+def test_max_fps_is_only_from_matching_encoder_options(monkeypatch, available):
+    def post(url: str, **kwargs: Any) -> requests.Response:
+        data = kwargs["data"]
+        if b"GetProfiles" in data:
+            return _soap_reply('<Profiles token="cam"><VideoEncoderConfiguration>'
+                               '<Encoding>H264</Encoding><RateControl>'
+                               '<FrameRateLimit>25</FrameRateLimit></RateControl>'
+                               '</VideoEncoderConfiguration></Profiles>')
+        if b"GetStreamUri" in data:
+            return _soap_reply("<Uri>rtsp://10.0.0.5/live</Uri>")
+        assert b"GetVideoEncoderConfigurationOptions" in data and b">cam<" in data
+        if not available:
+            raise requests.Timeout()
+        return _soap_reply('<Options xmlns="urn:test"><JPEG><FrameRateRange><Max>90</Max>'
+                           '</FrameRateRange></JPEG><H264><FrameRateRange><Max>60</Max>'
+                           '</FrameRateRange></H264></Options>')
+
+    monkeypatch.setattr(onvif_mod.requests, "post", post)
+    source = OnvifSource(cam(kind="onvif"))
+    assert source._resolve_rtsp() == "rtsp://10.0.0.5/live"
+    assert source._rates["encoder_limit_fps"] == 25
+    assert source._rates.get("max_fps") == (60 if available else None)
+
+
 def test_onvif_profiles_and_camera_origin(monkeypatch: pytest.MonkeyPatch) -> None:
     def post(url: str, **kwargs: Any) -> requests.Response:
         assert not kwargs["allow_redirects"]

@@ -54,6 +54,7 @@ class OnvifSource(CameraSource):
         super().__init__(cam.id)
         self._cam = cam
         self._delegate: FfmpegNetworkSource | None = None
+        self._rates: dict[str, float] = {}
 
     def _resolve_rtsp(self) -> str:
         user = self._cam.username.get_secret_value() if self._cam.username else ""
@@ -92,10 +93,15 @@ class OnvifSource(CameraSource):
         errors = (requests.RequestException, ValueError, ElementTree.ParseError)
         for path in _MEDIA_PATHS:
             tokens: list[str] = []
+            encoders: dict[str, ElementTree.Element] = {}
             try:
                 profiles = request(path, f'<GetProfiles xmlns="{media}"/>')
                 tokens = [node.attrib["token"] for node in profiles.iter()
                           if node.tag.split("}")[-1] == "Profiles" and node.get("token")]
+                for profile in profiles.iter():
+                    encoder = profile.find("{*}VideoEncoderConfiguration")
+                    if profile.get("token") and encoder is not None:
+                        encoders[profile.attrib["token"]] = encoder
             except errors:
                 pass  # Older devices implement only GetStreamUri.
             for token in tokens[:16] or ["Profile_1"]:
@@ -115,12 +121,33 @@ class OnvifSource(CameraSource):
                         if (uri.startswith("rtsp://")
                                 and parts.hostname == (self._cam.host or "").lower()
                                 and chr(92) not in uri and not any(c.isspace() for c in uri)):
+                            encoder = encoders.get(token)
+                            if encoder is not None:
+                                codec = encoder.findtext("{*}Encoding")
+                                if codec in ("H264", "MPEG4", "JPEG", "H265"):
+                                    try:
+                                        options = request(path, (
+                                            f'<GetVideoEncoderConfigurationOptions xmlns="{media}">'
+                                            f'<ProfileToken>{escape(token)}</ProfileToken>'
+                                            '</GetVideoEncoderConfigurationOptions>'
+                                        ))
+                                        value = options.findtext(
+                                            f".//{{*}}{codec}/{{*}}FrameRateRange/{{*}}Max")
+                                        if value and 0 < float(value) <= 1000:
+                                            self._rates["max_fps"] = float(value)
+                                    except errors:
+                                        pass  # Optional. Never reject a working stream URI.
+                                    value = encoder.findtext("{*}RateControl/{*}FrameRateLimit")
+                                    if value and value.isascii() and value.isdigit() and len(
+                                            value) <= 4 and 0 < int(value) <= 1000:
+                                        self._rates["encoder_limit_fps"] = int(value)
                             return uri
                 except errors:
                     continue
         raise CameraConnectError(f"ONVIF GetStreamUri failed for {self.camera_id}")
 
     def open(self) -> None:
+        self._rates.clear()
         rtsp = self._resolve_rtsp()
         user = self._cam.username.get_secret_value() if self._cam.username else ""
         pwd = self._cam.password.get_secret_value() if self._cam.password else ""
@@ -129,7 +156,10 @@ class OnvifSource(CameraSource):
             rtsp = rtsp.replace("rtsp://", "rtsp://" + credentials, 1)
         cam = self._cam.model_copy(update={"kind": "rtsp", "url": rtsp})
         self._delegate = FfmpegNetworkSource(cam)
+        self._delegate.packet_sink = self.packet_sink
         self._delegate.open()
+        self.packet_sink = self._delegate.packet_sink
+        self._delegate.info.extra.update(self._rates)
 
     def read(self) -> Frame | None:
         if self._delegate is None:

@@ -41,7 +41,7 @@ _STATIC = Path(__file__).parent / "static"
 # Pairing codes are secrets.token_urlsafe(32); nothing else belongs in a start URL.
 CODE_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 SNAPSHOT_WAIT_S = 1.0  # longest a live-view request waits for a newer frame
-SNAPSHOT_POLL_S = 0.02
+SNAPSHOT_POLL_S = 0.005
 LIVE_READY_WAIT_S = 5.0  # a just-started camera needs a key frame before video can begin
 LIVE_READY_POLL_S = 0.1
 HD_READY_WAIT_S = 15.0  # login, the recorder's next key frame and encoder start-up
@@ -49,7 +49,7 @@ HD_READY_WAIT_S = 15.0  # login, the recorder's next key frame and encoder start
 
 # Paths a signed media URL may name: read-only media, never JSON API or settings.
 SIGNABLE_MEDIA = re.compile(
-    r"/api/events/[A-Za-z0-9_-]{1,64}/evidence/(snapshot|before|after|full|clip)"
+    r"/api/events/[A-Za-z0-9_-]{1,64}/evidence/(snapshot|before|after|full|clip|original)"
     r"|/api/stream/[A-Za-z0-9_.-]{1,64}"
 )
 
@@ -514,6 +514,12 @@ def create_app(state: ApiState) -> FastAPI:
                     "codec": s.codec,
                     "resolution": s.resolution,
                     "capture_fps": s.capture_fps,
+                    "source_fps": getattr(s, "source_fps", s.capture_fps),
+                    "nominal_fps": getattr(s, "nominal_fps", None),
+                    "max_fps": getattr(s, "max_fps", None),
+                    "encoder_limit_fps": getattr(s, "encoder_limit_fps", None),
+                    "recording_fps": getattr(s, "recording_fps", 0),
+                    "inference_budget_fps": getattr(s, "inference_budget_fps", 0),
                     "inference_fps": s.inference_fps,
                     "inference_ms": s.inference_ms,
                     "frames": s.frames,
@@ -939,6 +945,12 @@ def create_app(state: ApiState) -> FastAPI:
         source = row.get(col) if col else None
         if which == "full":
             source = (row.get("metadata") or {}).get("full_path")
+        if which == "original":
+            original = (row.get("metadata") or {}).get("original")
+            if isinstance(original, dict) and original.get("status") == "saved":
+                # Never resolve a path supplied in editable metadata.
+                day = time.strftime("%Y-%m-%d", time.localtime(row["started_wall_ms"] / 1000))
+                source = str(state.paths.events_dir / day / f"event_{event_id}" / "original.mp4")
         if not source:
             raise HTTPException(404, "no such evidence")
         path = Path(source).resolve()
@@ -984,15 +996,21 @@ def create_app(state: ApiState) -> FastAPI:
 
         async def gen() -> Any:
             boundary = b"--frame\r\n"
+            last_seq: int | None = None
+            read = getattr(pipe, "latest_jpeg_with_seq", None)
+            deadline = time.monotonic()
             while True:
                 if await request.is_disconnected():
                     break
                 if state.pipelines.get(camera_id) is not pipe:
                     break
-                jpeg = pipe.latest_jpeg()
-                if jpeg:
+                jpeg, seq = read() if read else (pipe.latest_jpeg(), None)
+                if jpeg and (seq is None or seq != last_seq):
+                    last_seq = seq
                     yield boundary + b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
-                await asyncio.sleep(1.0 / fps)
+                now = time.monotonic()
+                deadline = max(now, deadline + 1.0 / fps)
+                await asyncio.sleep(deadline - now)
 
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 

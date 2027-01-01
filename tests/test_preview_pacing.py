@@ -19,6 +19,7 @@ from gorgona.pipeline.engine import CameraPipeline
 def make_pipe() -> CameraPipeline:
     pipe = CameraPipeline.__new__(CameraPipeline)
     pipe._stop = threading.Event()
+    pipe._preview_ready = threading.Event()
     pipe._latest_lock = threading.Lock()
     pipe._latest = None
     pipe._last_detections = []

@@ -9,10 +9,23 @@ to ``close()`` from another thread.
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..core.types import Frame
+
+
+@dataclass(frozen=True, slots=True)
+class VideoPacket:
+    """A compressed video access unit before decoding or latest-frame sampling."""
+
+    data: bytes
+    codec: str
+    key: bool
+    seq: int
+    capture_us: int
+    arrived: float
 
 
 @dataclass(slots=True)
@@ -32,6 +45,7 @@ class CameraSource(abc.ABC):
 
     def __init__(self, camera_id: str) -> None:
         self.camera_id = camera_id
+        self.packet_sink: Callable[[VideoPacket], None] | None = None
 
     @abc.abstractmethod
     def open(self) -> None:

@@ -29,18 +29,32 @@ adapter and one line in `camera/registry.py`.
 
 ## Threading model
 
-Per camera, exactly two long-lived threads, joined by a *latest-frame slot* (not a queue):
+Per camera, capture, analysis and preview share a latest-frame slot.
 
 - **Capture thread** — `source.read()` → `recorder.on_frame()` (JPEG into the pre-event ring) →
   publish latest frame. Owns the connection state machine and reconnect loop.
-- **Analysis thread** — samples the latest frame at up to `ai.max_infer_fps`, runs motion → gated
-  detection → tracking → scene health → event engine, and produces the annotated JPEG the dashboard
-  streams.
+- **Analysis thread** samples up to `target_fps`. The shared detector uses measured model and
+  queue time to divide capacity. Idle, motion and high-severity workloads get weights of 1, 2
+  and 4. Motion holds for 2 seconds and a threat for 8 seconds. With adaptive inference enabled,
+  an explicit `burst_infer_fps` allows faster analysis up to the camera's analysis target.
+  Existing profiles without this option retain their inference ceiling.
+- **Preview thread** wakes on frame arrival. The browser counts loaded pictures or presented
+  video frames. Phone relay limits are separate.
 
 Why a latest-wins slot instead of a queue: video arrives faster than inference under load. A queue
 would grow without bound or add latency; keeping only the newest frame gives **natural back-pressure**
-— the analysis stage degrades in frame rate, never in memory. Recording still sees *every* frame
-because the capture thread feeds the ring directly.
+— slow analysis can skip pictures. A separate tap retains compressed access units before decode.
+For supported HD and network feeds, event recording also produces `original.mp4` by stream copy.
+The recorder checks the muxed packet count before publishing a download. HD elementary streams
+use the average capture rate across the clip. MPEG-TS preserves timestamps. No audio is added.
+The JPEG-based `clip.mp4` remains available as a small compatibility copy and as the fallback
+for raw USB capture. A missing keyframe, detected sequence gap, overflow or failed copy is
+reported in event metadata. The live recording counter describes intake during an event.
+The event details give the finalized frame count and average rate.
+
+The profile maximum comes from the selected ONVIF encoder's options when available.
+An encoder limit, a nominal rate and measured throughput describe different things.
+None of these reads changes camera settings.
 
 Shared, process-wide: one detector (guarded by a lock — inference is serialised, which is fine because
 motion-gating keeps duty-cycle low), one alert dispatcher thread, one retention thread, one watchdog
@@ -55,6 +69,7 @@ Every buffer is explicitly bounded:
 | Decoder output queue | `deque(maxlen=4)` — drops oldest |
 | Latest-frame slot | exactly 1 frame |
 | Pre-event ring | `(pre_event_s + 2) × fps` **JPEG-compressed** frames (tens of KB each) |
+| Encoded original | 32 MiB of pre-roll per source, up to 96 MiB per clip, each capped at 16,384 packets. Overlapping clips share immutable packets. |
 | Concurrent recordings | `_MAX_ACTIVE = 8` |
 | Alert queue | `maxsize=200`, drops + counts overflow |
 | SSE subscriber queue | `maxsize=100` |
@@ -98,7 +113,7 @@ idle sweep ──────┘                         │
                     └─► AlertDispatcher (non-blocking) ──► providers
                     └─► SSE hub ──► dashboard timeline
                                            │
-                        … post_event_s later: after.jpg + clip.mp4 + event.json
+                        … post_event_s later: after.jpg + clip.mp4 + optional original.mp4 + event.json
 ```
 
 Evidence images are written **immediately** on confirmation so an alert can carry a thumbnail within

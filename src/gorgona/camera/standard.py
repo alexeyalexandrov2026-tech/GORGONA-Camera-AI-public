@@ -19,7 +19,7 @@ from ..core.clock import monotonic, wall_ms
 from ..core.errors import CameraConnectError, CameraError
 from ..core.types import BGRImage, Frame
 from ..obs.logging import get_logger
-from .base import CameraSource, SourceInfo
+from .base import CameraSource, SourceInfo, VideoPacket
 from .ffmpeg import FfmpegRawReader, probe_stream
 
 log = get_logger("STREAM", "gorgona.camera.standard")
@@ -88,6 +88,11 @@ class FfmpegNetworkSource(CameraSource):
         reader = FfmpegRawReader(
             self.camera_id, [*pre, "-i", url], w, h, read_timeout=self._cam.read_timeout_s
         )
+        if codec in ("h264", "hevc", "mpeg2video", "mjpeg") and self.packet_sink:
+            reader.mjpeg_copy = codec == "mjpeg"
+            reader.packet_sink = self.packet_sink
+        else:
+            self.packet_sink = None
         reader.start()
         self._reader = reader
         log.info("opened %s %dx%d %s (%s)", self._cam.kind, w, h, codec, self.camera_id)
@@ -156,6 +161,10 @@ class SnapshotSource(CameraSource):
             r.raise_for_status()
             buf = np.frombuffer(r.content, dtype=np.uint8)
             img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            if img is not None and self.packet_sink and r.content.startswith(b"\xff\xd8"):
+                now = monotonic()
+                self.packet_sink(VideoPacket(r.content, "mjpeg", True, self._seq,
+                                             int(now * 1e6), now))
             return cast(BGRImage | None, img)
         except Exception as exc:  # transient — treated as staleness by the ingest loop
             log.debug("snapshot fetch failed (%s): %s", self.camera_id, type(exc).__name__)

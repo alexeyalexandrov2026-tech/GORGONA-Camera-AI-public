@@ -91,7 +91,9 @@ ai:
   conf_threshold: 0.35
   iou_threshold: 0.45
   input_size: 640
-  max_infer_fps: 8           # inference is decoupled from capture fps
+  max_infer_fps: 4           # regular detector limit per camera
+  adaptive_inference: true   # share measured detector throughput across active cameras
+  burst_infer_fps: 8         # optional higher limit for motion or high-severity events
   motion_gated: true         # only run the network when something changed
   idle_infer_interval_s: 2.0 # …but sweep at least this often (catches a motionless person)
   classes_of_interest: [person, car, truck, bus, motorcycle, bicycle, dog, cat, bird,
@@ -213,7 +215,7 @@ Severity defaults: person → **high**, vehicle → warning, animal → info, ob
 ## Dashboard, watchdog, logging
 
 ```yaml
-dashboard: { host: 127.0.0.1, port: 8765, mjpeg_fps: 10, mjpeg_quality: 70 }
+dashboard: { host: 127.0.0.1, port: 8765, mjpeg_fps: 60, mjpeg_quality: 70 }
 watchdog:  { heartbeat_timeout_s: 30, restart_max: 5, restart_window_s: 60 }
 logging:   { level: INFO, console: true, max_bytes: 10485760, backups: 10 }
 ```

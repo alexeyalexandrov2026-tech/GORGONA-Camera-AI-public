@@ -183,6 +183,9 @@ class AIConfig(BaseModel):
     iou_threshold: Fraction = 0.45
     input_size: int = Field(640, ge=128, le=1280)
     max_infer_fps: float = Field(8.0, gt=0, le=60)
+    adaptive_inference: bool = True
+    # Explicit opt-in required to exceed an existing installation's inference limit.
+    burst_infer_fps: float | None = Field(None, gt=0, le=60)
     motion_gated: bool = True
     # Colours and other details are read off the event's own frame (see ai.describe).
     describe_objects: bool = True
@@ -440,7 +443,7 @@ class DashboardConfig(BaseModel):
     allow_write_api: bool = True
     lan_enabled: bool = False
     port: Port = 8765
-    mjpeg_fps: float = Field(10.0, gt=0, le=30)
+    mjpeg_fps: float = Field(60.0, gt=0, le=60)
     mjpeg_quality: int = Field(70, ge=40, le=95)
     # Each HD view opens a full-resolution session on the recorder and a decoder on the graphics
     # card. These caps keep a few open browser tabs from exhausting either.
