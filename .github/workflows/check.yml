@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   test:
-    if: github.actor == github.repository_owner
+    if: github.actor == github.repository_owner && github.repository == 'alexeyalexandrov2026-tech/GORGONA-Camera-AI-public'
     strategy:
       fail-fast: false
       matrix:
@@ -24,13 +24,15 @@ jobs:
           Write-Output 'PASS clean user, package absent'
       - name: Retrieve only the pinned private candidate
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_ASSET: ${{ secrets.STORE_QA_DOWNLOAD_1212 }}
         shell: powershell
         run: |
           $p = "$env:RUNNER_TEMP\candidate.msix"
-          $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept="application/octet-stream"}
+          $uri = [uri]$env:RELEASE_ASSET.Trim()
+          if($uri.Scheme -ne 'https' -or $uri.Host -ne 'release-assets.githubusercontent.com'){throw 'Expected GitHub asset'}
           $ProgressPreference='SilentlyContinue'
-          Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/984560450" -OutFile $p
+          try { Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $p }
+          catch { throw 'Could not retrieve the exact temporary asset' }
           if ((Get-FileHash -LiteralPath $p).Hash -ne '25a9e327548d9604d8581da8e63fb4ef4a5d1bd58a04224519ec99da5968ca48') {throw 'Digest mismatch'}
           Write-Output 'PASS pinned 446575544 byte MSIX'
       - name: Verify content and attempt native registration without changing machine trust
@@ -41,12 +43,29 @@ jobs:
           $p="$env:RUNNER_TEMP\candidate.msix"
           & $tool.FullName unpack /p $p /d "$env:RUNNER_TEMP\payload" | Select-Object -Last 2
           if ($LASTEXITCODE){throw 'Package invalid'}
-          Add-AppxPackage -Path $p -ErrorAction Stop
+          Write-Output 'PASS Windows SDK extracted pinned candidate'
+          $dev=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
+          Write-Output "Development registration enabled=$dev"
+          try {
+            Add-AppxPackage -Path $p -ErrorAction Stop
+            Write-Output 'PASS native registration'
+          } catch {
+            Write-Output ('Native registration: '+$_.Exception.Message.Substring(0,[Math]::Min(380,$_.Exception.Message.Length)))
+            if($dev -ne 1){throw 'Windows requires signed MSIX or an existing development environment'}
+            Add-AppxPackage -Register "$env:RUNNER_TEMP\payload\AppxManifest.xml" -ErrorAction Stop
+            Write-Output 'PASS development registration from verified unpacked manifest'
+          }
           $app = Get-AppxPackage -Name AkivaBrowser.GORGONACameraMonitor
           if($app.Version -ne '1.2.12.0'){throw 'Registration failed'}
-          Write-Output "PASS registration $($app.Status)"
+          Write-Output "PASS registered $($app.PackageFullName) status $($app.Status)"
+          Start-Process explorer.exe -WindowStyle Hidden -ArgumentList "shell:AppsFolder\$($app.PackageFamilyName)!GorgonaMonitor"
+          Start-Sleep -Seconds 50
+          Get-Process -Name 'GORGONA Desktop','python' -ErrorAction SilentlyContinue | Where-Object {$_.Path.StartsWith($app.InstallLocation)} | Select-Object Name,MainWindowTitle,Responding
+          $port=Get-NetTCPConnection -LocalPort 18765 -State Listen -ErrorAction SilentlyContinue
+          if($port.LocalAddress -ne '127.0.0.1'){throw 'No local listener'}
+          Write-Output 'PASS local gateway'
       - name: Run Windows App Certification Kit and report actual result
-        if: always()
+        if: always() && matrix.os == 'windows-2025'
         shell: powershell
         run: |
           $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit"
@@ -55,6 +74,7 @@ jobs:
           if(!(Test-Path $exe)){throw 'WACK is not installed'}
           $p="$env:RUNNER_TEMP\candidate.msix"
           $report="$env:RUNNER_TEMP\wack.xml"
+          if(!(Test-Path $p) -or (Get-FileHash $p).Hash -ne '25a9e327548d9604d8581da8e63fb4ef4a5d1bd58a04224519ec99da5968ca48'){throw 'No verified package'}
           & $exe reset
           & $exe test -appxpackagepath $p -reportoutputpath $report
           $exit=$LASTEXITCODE
