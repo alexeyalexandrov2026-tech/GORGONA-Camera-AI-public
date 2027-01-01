@@ -2,18 +2,20 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#102c2e">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1219">
 <title>GORGONA · Камеры</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/phone.css">
 <script defer src="/live.js"></script>
+<script defer src="/menu.js"></script>
 <script defer src="/phone.js"></script>
 </head>
 <body>
 <main>
-<header><img src="/icon-192.png" width="40" height="40" alt="">GORGONA</header>
+<header><img src="/icon-192.png" width="36" height="36" alt="">GORGONA<span id="counter"></span></header>
+<section id="pairing">
 <h1>Камеры и уведомления</h1>
 <p>Разрешайте подключение только к своему компьютеру.</p>
 <section id="ios" hidden>
@@ -26,7 +28,17 @@
 <p id="status" role="status">Проверяем готовность телефона…</p>
 <button id="allow" hidden>Включить уведомления</button>
 <output id="code" aria-live="polite"></output>
+</section>
 <section id="live" hidden>
+<nav aria-label="Разделы">
+<button data-page="live" aria-current="page"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4"/></svg>Эфир</button>
+<button data-page="events"><svg viewBox="0 0 24 24"><path d="M6 3v18M11 6h9M11 12h6M11 18h9"/><circle cx="6" cy="12" r="2"/></svg>События</button>
+<button data-page="clips"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 8l6 4-6 4Z"/></svg>Записи</button>
+<button data-page="alerts" aria-label="Оповещения"><svg viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0l2 7H3l2-7m5 10q2 3 4 0"/></svg>Тревоги</button>
+<button data-page="settings"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h11m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>Настройки</button>
+</nav>
+<h1 id="title">Прямой эфир</h1>
+<section id="viewer">
 <button id="watch">Смотреть камеры</button>
 <div id="screen" hidden>
 <label for="camera">Камера</label>
@@ -34,7 +46,25 @@
 <img id="frame" alt="Видео с выбранной камеры" hidden>
 <button id="end">Завершить просмотр</button>
 </div>
+</section>
 <p id="video-state" role="status" aria-live="polite"></p>
+<section id="journal" hidden>
+<label for="filter">Камера</label>
+<select id="filter"></select>
+<div id="player" hidden><video controls playsinline preload="metadata"></video>
+<button id="back">Назад к списку</button></div>
+<div id="rows"></div>
+<div id="paging"><button id="previous">Назад</button><button id="next">Дальше</button></div>
+</section>
+<section id="settings" hidden>
+<h2>На этом телефоне</h2>
+<label class="choice"><input type="checkbox" id="remember">Запоминать выбранную камеру</label>
+<label class="choice"><input type="checkbox" id="fit">Заполнять экран с обрезкой краёв</label>
+<p id="notification"></p>
+<h2>Охрана на компьютере</h2>
+<p id="protection"></p>
+<button id="reconnect">Подключить по новой ссылке</button>
+</section>
 </section>
 <button id="stop" hidden>Отключить на этом телефоне</button>
 <footer>GORGONA Camera Monitor · Live &amp; Push · <a rel="noopener noreferrer" target="_blank" href="https://github.com/alexeyalexandrov2026-tech/GORGONA-Camera-AI-public/tree/main/cloud/push">Исходный код</a></footer>

@@ -1011,6 +1011,28 @@ class EventStore:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
+    def phone_events(
+        self, cameras: tuple[str, ...], section: str, offset: int, limit: int
+    ) -> builtins.list[dict[str, Any]]:
+        """Read a page without fetching metadata, filenames or notification payloads."""
+        if not cameras:
+            return []
+        clause = {
+            "events": "",
+            "clips": "AND clip_path IS NOT NULL AND clip_path != ''",
+            "alerts": "AND severity IN ('warning', 'high', 'critical')",
+        }[section]
+        slots = ",".join("?" for _ in cameras)
+        query = (
+            "SELECT event_id, camera_id, type, severity, started_wall_ms, confidence, "
+            "coalesce(clip_path != '', 0) AS has_clip FROM events "
+            f"WHERE camera_id IN ({slots}) {clause} "
+            "ORDER BY started_wall_ms DESC, event_id DESC LIMIT ? OFFSET ?"
+        )
+        with self._lock:
+            rows = self._conn.execute(query, (*cameras, limit, offset)).fetchall()
+        return [dict(row) for row in rows]
+
     def list_visit(self, visit_id: str) -> builtins.list[dict[str, Any]]:
         """The events of one visit, first to last."""
         if not self._has_visits or not visit_id:

@@ -31,6 +31,7 @@ async function prepare() {
     if (location.hash) history.replaceState(null,"","/");
     statusText(current ? "Браузер подписан. Проверьте доставку кнопкой Test на компьютере." :
       "На компьютере откройте Phone → Connect phone и отсканируйте QR-код. Можно также вставить ссылку.");
+    if (current && !ui("live").hidden) mobileMenu.paired();
     ui("paste").hidden=false;
     return;
   }

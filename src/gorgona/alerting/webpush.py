@@ -105,6 +105,7 @@ def _recipient(sub: dict[str, Any]) -> str:
 class LiveGrant(NamedTuple):
     key: bytes
     room: str
+    history: bool = False
 
 
 class WebPushNotifier(Notifier):
@@ -265,14 +266,26 @@ class WebPushNotifier(Notifier):
                     room = sub.get("room")
                     if (len(key) == 32 and isinstance(room, str) and len(room) == 64
                             and bytes.fromhex(room).hex() == room):
-                        result[name] = LiveGrant(key, room)
+                        result[name] = LiveGrant(key, room, sub.get("history") is True)
             return result
+
+    def set_phone_history(self, phone_id: str, enabled: bool) -> bool:
+        """This grant belongs to this QR pairing only. Never inherit it by endpoint."""
+        with _SUBSCRIPTIONS_LOCK:
+            if phone_id not in self.live_grants():
+                return False
+            for sub in self.subscriptions:
+                if sub.get("phone_id") == phone_id and "guest_id" not in sub:
+                    sub["history"] = enabled
+                    self._save_subs()
+                    return True
+            return False
 
     def paired_phones(self) -> list[dict[str, Any]]:
         with _SUBSCRIPTIONS_LOCK:
             self._reload_subs(strict=True)
             return [{"id": sub["phone_id"], "created": sub.get("paired_at", 0),
-                     "live": bool(sub.get("viewer"))}
+                     "live": bool(sub.get("viewer")), "history": sub.get("history") is True}
                     for sub in self.subscriptions if sub.get("phone_id")]
 
     def phone_target(self, phone_id: str) -> str | None:

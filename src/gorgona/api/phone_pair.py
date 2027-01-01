@@ -60,6 +60,11 @@ class Device(BaseModel):
     device: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class HistoryAccess(Device):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+
+
 @dataclass
 class Pending:
     ticket: str
@@ -257,6 +262,15 @@ def build_router(auth: DashboardAuth, notifier: Callable[[], WebPushNotifier]) -
     @router.post("/devices")
     def devices() -> dict[str, Any]:
         return {"devices": notifier().paired_phones()}
+
+    @router.post("/history")
+    def history(body: HistoryAccess) -> dict[str, bool]:
+        try:
+            if not notifier().set_phone_history(body.device, body.enabled):
+                raise HTTPException(404, "Live phone not found")
+        except OSError as exc:
+            raise HTTPException(503, "Could not save phone permissions") from exc
+        return {"history": body.enabled}
 
     @router.post("/remove")
     def remove(body: Device) -> dict[str, bool]:

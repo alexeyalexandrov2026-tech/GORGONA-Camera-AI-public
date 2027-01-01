@@ -42,12 +42,28 @@
   async function devices() {
     try {
       const result = await api("devices");
-      const rows = result.devices.map(({id, created, live}) => {
+      const rows = result.devices.map(({id, created, live, history}) => {
         const row = document.createElement("div");
         row.className = "device-row";
         const label = document.createElement("span");
         label.textContent = (live ? "Live + Push · " : "Push only · ") + new Date(created).toLocaleString();
         row.append(label);
+        if (live) {
+          const access = document.createElement("button");
+          access.type = "button";
+          access.textContent = history ? "Revoke history" : "Allow history";
+          access.onclick = async () => {
+            if (!history && !confirm("Let this phone read events, alerts and local recordings from all monitored cameras?")) return;
+            access.disabled = true;
+            try {
+              const saved = await api("history", { device:id, enabled:!history });
+              say(saved.history ? "History enabled for this phone." : "History access revoked.");
+              await devices();
+            } catch (err) { say(err.message); }
+            finally { access.disabled = false; }
+          };
+          row.append(access);
+        }
         for (const action of ["Test", "Remove"]) {
           const button = document.createElement("button");
           button.textContent = action;

@@ -46,7 +46,7 @@ const liveView = (() => {
       };
     });
   }
-  let ws, timer, displayed, playing=false, retries=0, chosen="";
+  let ws, timer, displayed, playing=false, retries=0, chosen="", query=null;
   const image=el("frame"), select=el("camera");
   function clearFrame() {
     image.hidden=true;
@@ -60,17 +60,29 @@ const liveView = (() => {
     ws=null;
     socket?.close();
     clearFrame();
+    mobileMenu.clearMedia();
   }
   function stop(message="Просмотр остановлен.") {
     playing=false;
+    query=null;
     disconnect();
     el("screen").hidden=true;
     el("watch").hidden=false;
     show(message);
   }
-  function retry() {
+  function retry(handshake=false) {
+    if(query && handshake && retries<2) {
+      clearTimeout(timer);
+      const previous=ws;
+      ws=null;
+      previous?.close();
+      retries++;
+      timer=setTimeout(()=>connect().catch(()=>retry(true)),500*retries);
+      return;
+    }
     disconnect();
     if (!playing) return;
+    if (query) return stop("Соединение прервано. Откройте раздел ещё раз.");
     if (++retries>5) return stop("Нет доступа. Проверьте подтверждение на ПК, интернет и работу GORGONA.");
     show("Ждём компьютер. Проверьте подтверждение подключения.");
     timer=setTimeout(()=>connect().catch(retry),Math.min(4000,retries*1000));
@@ -78,21 +90,21 @@ const liveView = (() => {
   async function connect() {
     if (document.hidden || !playing) return stop();
     const grants=await store(s=>s.getAll()).catch(()=>[]);
-    if (!playing) return;
+    if (!playing || ws) return;
     if (!grants.length) return stop("Отсканируйте новый QR-код на компьютере.");
     const grant=grants[retries%grants.length];
     const socket=new WebSocket("wss://"+location.host+"/live/phone/"+grant.room,grant.token);
     ws=socket;
     socket.binaryType="arraybuffer";
-    let challenge,iv,requested;
-    function deadline() { clearTimeout(timer); timer=setTimeout(retry,7000); }
+    let challenge,iv,requested,authenticated=false;
+    function deadline() { clearTimeout(timer); timer=setTimeout(()=>retry(!authenticated),7000); }
     deadline();
     socket.onopen=()=>{ if(ws===socket) socket.send(bytes("?")); };
     socket.onclose=e=>{
       if(ws!==socket) return;
       if (e.code===4003) return stop("Прошло 30 минут. Нажмите «Смотреть камеры», чтобы продолжить.");
       if (e.code===4001) return stop("Просмотр открыт в другой вкладке.");
-      retry();
+      retry(!authenticated);
     };
     async function ask(camera) {
       if (ws!==socket) return;
@@ -106,6 +118,8 @@ const liveView = (() => {
       if (ws!==socket) return;
       const data=new Uint8Array(event.data);
       if (!challenge && data.length===16) {challenge=data;return ask("");}
+      // A response queued for the previous socket may arrive before our challenge.
+      if(!challenge) return retry(true);
       if (!iv || data.length<45 || data.length>262200) throw new Error("Bad packet");
       const plain=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(0,12),
         additionalData:combine(bytes("show"),challenge,iv)},grant.key,data.slice(12)));
@@ -116,6 +130,7 @@ const liveView = (() => {
       const type=String.fromCharCode(plain[16]),content=plain.slice(17);
       retries=0;
       if (type==="L" && !requested) {
+        authenticated=true;
         // Promote only after an authenticated answer. A cancelled pairing must
         // not replace the working viewer in this browser.
         await store(s=>{
@@ -133,11 +148,22 @@ const liveView = (() => {
         select.replaceChildren(...items.map(([id,name])=>new Option(name||id,id)));
         if (!items.length) return stop("Нет камер. Добавьте камеру в GORGONA на компьютере.");
         if(items.some(([id])=>id===chosen)) select.value=chosen;
+        if (!chosen && mobileMenu.remembered()) {
+          const saved=mobileMenu.remembered();
+          if(items.some(([id])=>id===saved)) select.value=saved;
+        }
         chosen=select.value;
+        query=mobileMenu.connected(items,query);
         el("code").textContent="";
+        if(query) return ask(query);
         el("screen").hidden=false;
         select.disabled=false;
         show("Получаем видео…");
+      } else if (query) {
+        if(type==="W") return stop("Обновите программу на ПК для доступа к этому разделу.");
+        const next=mobileMenu.reply(type,content);
+        if(next) return ask(next);
+        return;
       } else if (type==="F" && requested) {
         if(requested===chosen) {
           const old=displayed;
@@ -155,25 +181,29 @@ const liveView = (() => {
       return ask(chosen);
     }
     socket.onmessage=e=>receive(e).catch(()=>{
-      if(ws===socket) stop("Не удалось проверить соединение. Повторите привязку.");
+      if(ws!==socket) return;
+      if(!authenticated) return retry(true);
+      stop("Не удалось проверить соединение. Повторите привязку.");
     });
   }
-  select.onchange=()=>{chosen=select.value;clearFrame();show("Переключаем камеру…");};
-  el("watch").onclick=()=>{
-    if(playing) return;
+  select.onchange=()=>{chosen=select.value;mobileMenu.remember(chosen);clearFrame();show("Переключаем камеру…");};
+  function start(request=null) {
+    stop("");
+    query=request;
     playing=true;retries=0;
     el("watch").hidden=true;
-    el("screen").hidden=false;
+    el("screen").hidden=!!request;
     select.disabled=true;
     show("Защищённое подключение…");
     connect().catch(retry);
-  };
+  }
+  el("watch").onclick=()=>start();
   el("end").onclick=()=>stop();
   const pause=()=>{if(playing) stop();};
   window.addEventListener("pagehide",pause);
   document.addEventListener("visibilitychange",()=>{if(document.hidden) pause();});
   return {
-    derive,
+    derive, start, stop,
     async restore() { el("live").hidden=!(await store(s=>s.count())); },
     async save({key,token},room) {
       await store(s=>s.put({key,token,room},"candidate"));

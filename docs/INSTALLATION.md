@@ -1,6 +1,6 @@
 # Installation and release checks
 
-The source version is **1.2.11**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
+The source version is **1.2.12**. Check the version in `src/gorgona/version.py` against the exact installer and its publisher. A Git tag alone gives no evidence of a Windows release.
 
 ## Installed Windows application
 
@@ -42,9 +42,17 @@ Only push pairing uses the original symmetric invitation. Encrypted mailboxes
 expire in five minutes. The gateway initiates an outbound WSS connection per
 approved viewer. Keep TCP 443 available and the PC awake. The relay retains
 role verifiers for up to 90 days between PC connections. Pair again if needed.
-No inbound ports, dashboard credentials, camera addresses, recordings, audio or
-control commands are exposed by this channel. The relay handles encrypted JPEG
-frames on request, without storing them. It can observe timing and traffic size.
+The gateway requires no inbound ports. It keeps dashboard credentials, camera
+addresses and administrative controls local. The relay forwards encrypted
+messages without storing the media. It can observe timing and traffic size.
+With the updated PWA and PC 1.2.12 or later, **Phone → Allow history** grants
+one live viewer read-only access to events, alerts, local MP4 event recordings
+up to 64 MiB and the current protection mode and alert threshold. This covers
+all configured cameras including future additions. History defaults to off,
+including for existing viewers. **Revoke history** retains live view and Push.
+Revocation stops future transfers and cannot recall previously received data.
+Push-only subscriptions cannot receive this permission. The alerts tab lists
+warning and higher events independently of notification delivery.
 Up to eight live devices can be paired. One camera per viewer, up to five
 frames per second, subject to latency, mobile data and provider quotas. After
 30 minutes resume manually. An idle camera or a broken connection clears the
@@ -130,7 +138,7 @@ For staging alone, pass approved values in the indicated environment variables.
 
 ```powershell
 $inputs = @{
-    Version = '1.2.11'
+    Version = '1.2.12'
     BinaryRoot = $env:GORGONA_BINARY_ROOT
     Inventory = $env:GORGONA_RELEASE_INVENTORY
     InventorySha256 = $env:GORGONA_INVENTORY_SHA256

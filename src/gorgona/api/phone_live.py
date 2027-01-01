@@ -1,4 +1,4 @@
-"""Outbound-only live JPEG viewer. No HTTP forwarding, recordings or controls."""
+"""Outbound-only viewer with optional read-only history. No HTTP forwarding or controls."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ..alerting.webpush import MAX_VIEWERS, LiveGrant
 from ..obs.logging import get_logger
+from .phone_history import PhoneHistory
 from .phone_pair import ORIGIN
 
 if TYPE_CHECKING:
@@ -30,12 +31,16 @@ MAX_FRAME = 256 * 1024
 class Stream:
     """A fresh challenge for each request, including after a WebSocket reconnect."""
 
-    def __init__(self, key: bytes, cameras: dict[str, CameraPipeline]) -> None:
+    def __init__(self, key: bytes, cameras: dict[str, CameraPipeline],
+                 history: PhoneHistory | None = None) -> None:
         self.box = AESGCM(key)
         self.cameras = cameras
+        self.history = history
         self.challenge = secrets.token_bytes(16)
 
     def _read(self, camera: str) -> bytes:
+        if camera.startswith("@1/") and self.history is not None:
+            return self.history.read(camera)
         if not camera:
             items = [[k, v.status.name[:128]] for k, v in self.cameras.copy().items()]
             return b"L" + json.dumps(items, ensure_ascii=False).encode()
@@ -77,18 +82,18 @@ async def _connect(
     device: str,
     grant: LiveGrant,
 ) -> None:
-    key, room = grant
+    key, room = grant.key, grant.room
     proof = hmac.new(key, b"pc", hashlib.sha256).hexdigest()
     url = ORIGIN.replace("https:", "wss:") + "/live/pc/" + room
     async with client.ws_connect(
         url, protocols=(proof,), heartbeat=35, max_msg_size=540, compress=0
     ) as socket:
-        stream = Stream(key, state.pipelines)
+        stream = Stream(key, state.pipelines, PhoneHistory(state, grant.history))
         async for msg in socket:
             if msg.type != aiohttp.WSMsgType.BINARY:
                 break
             if msg.data == b"?":
-                stream = Stream(key, state.pipelines)
+                stream = Stream(key, state.pipelines, PhoneHistory(state, grant.history))
                 await socket.send_bytes(stream.challenge)
             else:
                 response = await asyncio.to_thread(stream.answer, msg.data)

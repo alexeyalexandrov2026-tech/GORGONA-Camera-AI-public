@@ -36,6 +36,11 @@ async def test_local_only(app):
     ):
         result = await _request(app, PATH + "start", headers=h, method="POST")
         assert result.status_code in (401, 403)
+        result = await _request(
+            app, PATH + "history", headers=h, method="POST",
+            payload={"device": "a" * 32, "enabled": True},
+        )
+        assert result.status_code in (401, 403)
 
 
 async def test_pair_confirm_test_and_revoke(app, api_state, monkeypatch):
@@ -79,6 +84,8 @@ async def test_pair_confirm_test_and_revoke(app, api_state, monkeypatch):
     listed = await call("devices")
     assert endpoint not in listed.text and len(listed.json()["devices"]) == 1
     device = listed.json()["devices"][0]["id"]
+    assert (await call("history", device=device, enabled=True)).status_code == 404
+    assert not api_state.webpush.live_grants()
     assert api_state.auth.list_guest_tokens() == []
     sent = []
     monkeypatch.setattr(
