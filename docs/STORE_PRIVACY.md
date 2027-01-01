@@ -1,6 +1,6 @@
-# GORGONA Camera Monitor
+# Moked Or
 
-Privacy notice for the Windows Store edition, version 1.2.12
+Privacy notice for the Windows Store edition of Moked Or, previously named GORGONA Camera Monitor.
 
 This notice covers the desktop monitor and the optional paired phone experience. The Microsoft Store publisher display name is Akiva Browser.
 
