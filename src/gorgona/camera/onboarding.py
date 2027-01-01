@@ -109,17 +109,22 @@ def parse_match(data: bytes, sender: str, message_id: str, *other_ids: str) -> D
                     key, _, value = item.removeprefix("onvif://www.onvif.org/").partition("/")
                     scopes[key] = " ".join(unquote(value).split())[:80]
             for url in _value(match, "XAddrs").split():
-                addr = urlsplit(url)
+                try:
+                    addr = urlsplit(url)
+                    port = addr.port
+                except ValueError:
+                    # Some devices include an invalid alternate before the usable address.
+                    continue
                 if (
                     addr.scheme in ("http", "https")
                     and addr.hostname == sender
                     and addr.username is None
-                    and addr.port != 0
+                    and port != 0
                 ):
                     secure = addr.scheme == "https"
                     return Device(
                         sender,
-                        addr.port or (443 if secure else 80),
+                        port or (443 if secure else 80),
                         scopes.get("name", ""),
                         scopes.get("hardware", ""),
                         secure,
@@ -163,17 +168,27 @@ def discover_on_interface(address: str) -> list[Device]:
         found: dict[str, Device] = {}
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
         group = ("239.255.255.250", 3702)
-        sock.sendto(_probe(video_id, "dn:NetworkVideoTransmitter"), group)
-        sock.sendto(_probe(device_id, "tds:Device"), group)
-        deadline = time.monotonic() + 3
+        probes = (_probe(video_id, "dn:NetworkVideoTransmitter"), _probe(device_id, "tds:Device"))
+        for packet in probes:
+            sock.sendto(packet, group)
+        started = time.monotonic()
+        deadline = started + 3
+        retry_at = started + 0.5
         for _ in range(256):
-            left = deadline - time.monotonic()
-            if left <= 0 or len(found) >= 64:
+            now = time.monotonic()
+            if now >= deadline or len(found) >= 64:
                 break
-            sock.settimeout(left)
+            # One retransmission on a quiet link, with the original message IDs and deadline.
+            if not found and now >= retry_at:
+                for packet in probes:
+                    sock.sendto(packet, group)
+                retry_at = deadline
+            sock.settimeout((deadline if found else retry_at) - now)
             try:
                 data, peer = sock.recvfrom(65535)
             except TimeoutError:
+                if not found and retry_at < deadline:
+                    continue
                 break
             device = parse_match(data, peer[0], video_id, device_id)
             if device:

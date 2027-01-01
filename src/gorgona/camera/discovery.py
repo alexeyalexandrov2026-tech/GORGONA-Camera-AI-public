@@ -44,6 +44,7 @@ class Results:
     devices: list[Source]
     unavailable: list[str]
     interfaces: int
+    incomplete: int = 0
 
 
 def interfaces() -> list[str]:
@@ -103,18 +104,26 @@ def _ssdp_match(packet: bytes) -> bool:
     )
 
 
-def network_devices(address: str) -> list[Source]:
+def network_devices(address: str) -> Results:
     """Use ephemeral source ports for legacy unicast replies. Never fetch SSDP LOCATION."""
     found: dict[Source, None] = {}
     first = secrets.randbelow(65535 - len(mdns.SERVICES)) + 1
-    requests = dict(enumerate(mdns.SERVICES, start=first))
+    browser = mdns.Browser(first)
+    unavailable = []
+    destination = ("224.0.0.251", 5353)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind((address, 0))
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
-        sock.sendto(_SSDP, ("239.255.255.250", 1900))
-        for ident, service in requests.items():
-            sock.sendto(mdns.query(ident, service), ("224.0.0.251", 5353))
+        try:
+            sock.sendto(_SSDP, ("239.255.255.250", 1900))
+        except OSError:
+            unavailable.append("UPnP")
+        try:
+            for query in browser.initial():
+                sock.sendto(query, destination)
+        except OSError:
+            unavailable.append("DNS-SD")
         deadline = time.monotonic() + 3
         for _ in range(256):
             remaining = deadline - time.monotonic()
@@ -125,25 +134,33 @@ def network_devices(address: str) -> list[Source]:
                 packet, (host, port) = sock.recvfrom(65535)
             except TimeoutError:
                 break
+            except OSError:
+                unavailable.append("DNS-SD / UPnP")
+                break
             if not onboarding._local(host) or len(packet) > 9000 or host == address:
                 continue
             if _ssdp_match(packet):
                 found[Source("camera", "Network camera", "UPnP", host)] = None
                 continue
-            txid = int.from_bytes(packet[:2])
-            if port != 5353 or txid not in requests:
+            if port != 5353:
                 continue
-            for desc in mdns.parse(packet, host, txid, requests[txid]):
-                if desc.service.startswith("_nvr."):
-                    source = Source("recorder", "Network recorder", "DNS-SD", host)
-                elif desc.service.startswith("_onvif."):
-                    source = Source("onvif", "ONVIF device", "DNS-SD", host, desc.port)
-                else:
-                    secure = desc.service.startswith("_rtsps.")
-                    source = Source("rtsp", "RTSPS" if secure else "RTSP", "DNS-SD", host,
-                                    desc.port, secure, path=desc.path)
-                found[source] = None
-    return list(found)[:64]
+            for followup in browser.receive(packet, host):
+                try:
+                    sock.sendto(followup, destination)
+                except OSError:
+                    unavailable.append("DNS-SD")
+    for desc in browser.results():
+        if desc.service.startswith("_nvr."):
+            source = Source("recorder", "Network recorder", "DNS-SD", desc.host)
+        elif desc.service.startswith("_onvif."):
+            source = Source("onvif", "ONVIF device", "DNS-SD", desc.host, desc.port)
+        else:
+            secure = desc.service.startswith("_rtsps.")
+            source = Source("rtsp", "RTSPS" if secure else "RTSP", "DNS-SD", desc.host,
+                            desc.port, secure, path=desc.path)
+        found[source] = None
+    devices = sorted(found, key=lambda d: (d.host, d.kind, d.port, d.path))
+    return Results(devices, unavailable, 1, browser.incomplete())
 
 
 def find_sources() -> Results:
@@ -160,17 +177,29 @@ def find_sources() -> Results:
         if len(addresses) > 8:
             unavailable.append("Additional interfaces")
         devices: dict[tuple[str, str, int, bool, int, str], Source] = {}
+        incomplete = 0
         with ThreadPoolExecutor(max_workers=17) as pool:
             jobs = [("Local video", pool.submit(local_devices))]
+            services = []
             for address in addresses[:8]:
                 jobs.append(("ONVIF", pool.submit(onvif_devices, address)))
-                jobs.append(("DNS-SD / UPnP", pool.submit(network_devices, address)))
+                services.append(pool.submit(network_devices, address))
+            batches = []
             for label, job in jobs:
                 try:
-                    results = job.result()
+                    batches.append(job.result())
                 except (OSError, subprocess.SubprocessError, DecodeError):
                     unavailable.append(label)
+            for service in services:
+                try:
+                    batch = service.result()
+                except OSError:
+                    unavailable.append("DNS-SD / UPnP")
                     continue
+                unavailable.extend(batch.unavailable)
+                incomplete += batch.incomplete
+                batches.append(batch.devices)
+            for results in batches:
                 for d in results:
                     key = d.host, d.kind, d.port, d.secure, d.channel, d.path
                     if key not in devices or d.via == "ONVIF":
@@ -181,6 +210,7 @@ def find_sources() -> Results:
         listed.sort(key=lambda d: (d.kind == "usb", d.host, d.kind, d.port, d.channel))
         if len(listed) > 96:
             unavailable.append("Further results beyond 96 sources")
-        return Results(listed[:96], list(dict.fromkeys(unavailable)), min(len(addresses), 8))
+        return Results(listed[:96], list(dict.fromkeys(unavailable)), min(len(addresses), 8),
+                       incomplete)
     finally:
         SEARCH.release()

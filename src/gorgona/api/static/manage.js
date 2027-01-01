@@ -208,12 +208,16 @@ async function findSources(){
   message("find-status","Looking for ONVIF, RTSP, recorders and local video inputs…");
   try{
     pendingSources??=dashboardRequest("/api/cameras/setup/sources","POST",{}).finally(()=>{pendingSources=null;});
-    const {devices,unavailable,interfaces}=await pendingSources;
+    const {devices,unavailable,interfaces,incomplete=0}=await pendingSources;
     if(revision!==cameraRevision)return;
     const result=showSources(devices);
+    const network=devices.some(d=>d.kind!=="usb");
+    const hint=!interfaces?" Connect this computer to the recorder’s local network, then search again.":
+      incomplete?" Incomplete service announcements: "+incomplete+". Search again to retry.":
+      !network&&!unavailable.some(x=>x!=="Local video")?" No network camera or recorder replied.":"";
     message("find-status",result+" Network interfaces: "+interfaces+"."+
-      (devices.length?" Check the device before entering a login.":"")+
-      (unavailable.length?" Unavailable: "+unavailable.join(", ")+".":""));
+      (unavailable.length?" Unavailable: "+unavailable.join(", ")+".":"")+hint+
+      (network?" Check the device before entering a login.":""));
   }catch(error){if(revision===cameraRevision)message("find-status",error.message,true);}
   finally{if(!pendingSources)$("find-devices").disabled=false;}
 }

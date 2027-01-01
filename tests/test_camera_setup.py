@@ -109,6 +109,29 @@ def test_discovery_queries_both_onvif_types_and_deduplicates(monkeypatch):
     )
 
 
+def test_invalid_alternate_address_does_not_hide_onvif_device():
+    host = "192.168.2.9"
+    packet = reply(f"http://{host}:bad/ http://[invalid/ https://{host}:8443/onvif/device_service")
+    device = setup.parse_match(packet, host, "uuid:one")
+    assert device and device.host == host and device.port == 8443 and device.secure
+
+
+def test_onvif_quiet_link_reuses_probe_ids_and_deadline(monkeypatch):
+    from unittest.mock import MagicMock
+
+    host = "192.168.2.9"
+    sock = MagicMock()
+    sock.__enter__.return_value = sock
+    sock.recvfrom.side_effect = [TimeoutError(), (device_reply(host), (host, 3702)), TimeoutError()]
+    monkeypatch.setattr(setup.socket, "socket", lambda *a: sock)
+    monkeypatch.setattr(setup.uuid, "uuid4", iter(["one", "two"]).__next__)
+    monkeypatch.setattr(setup.time, "monotonic", iter([0, 0, 0.5, 1]).__next__)
+    assert [device.host for device in setup.discover()] == [host]
+    sends = sock.sendto.call_args_list
+    assert len(sends) == 4 and sends[2:] == sends[:2]
+    assert [call.args[0] for call in sock.settimeout.call_args_list] == [0.5, 2.5, 2]
+
+
 def test_admin_role_preserved_and_unrelated_account_refused(monkeypatch):
     from xml.etree import ElementTree as ET
 

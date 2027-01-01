@@ -282,7 +282,7 @@ async def test_camera_setup_requires_local_owner(
     monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
     allowed = await _request(api, path, method="POST", headers=OWNER, payload={})
     expected = {"devices": []} if action == "find" else {
-        "devices": [], "interfaces": 1, "unavailable": []
+        "devices": [], "interfaces": 1, "unavailable": [], "incomplete": 0
     }
     assert allowed.status_code == 200 and allowed.json() == expected
     missing = await _request(api, "/api/cameras/entrance/password", method="POST",
