@@ -93,6 +93,24 @@ def test_partial_backup_is_not_success_even_without_runtime():
     assert restart.index("RunLifecycle('pause')") < restart.index("RaiseException")
 
 
+def test_upgrade_progress_is_balanced_and_only_counts_verified_files():
+    script = (ROOT / "installer/gorgona.iss").read_text()
+    assert "SetupLogging=yes" in script and "SetupMutex=" in script
+    assert script.count("Check: CanLaunch") == 2
+    assert "Result := not QuiescedBySetup;" in script
+    status = script.split("function GetCustomSetupExitCode")[1].split("procedure CurPageChanged")[0]
+    assert "if QuiescedBySetup then" in status and "Result := 20;" in status
+    assert "UpdatePage.Animate;" in script and "UpdatePage.SetProgress" not in script
+    assert "if not ShowingUpdate then Exit;" in script
+    inventory = script.split("procedure InventoryEntry")[1].split("function Inventory")[0]
+    assert inventory.index("GetSHA256OfFile(Item)") < inventory.index("FileChecked;")
+    updates = script.split("function PrepareToInstall")[1].split("procedure DeinitializeSetup")[0]
+    assert updates.count("ShowUpdate;") == updates.count("HideUpdate;") == 3
+    for block in updates.split("ShowUpdate;")[1:]:
+        assert re.match(r"\s*try\b", block)
+        assert re.search(r"finally\s+HideUpdate;\s+end;", block)
+
+
 def test_offline_demo_is_separate_even_in_an_installed_tree(tmp_path, monkeypatch):
     config = tmp_path / "config"
     config.mkdir()

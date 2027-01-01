@@ -3,7 +3,7 @@
 
 #define MyAppName "Gorgona One Cherubim"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.6"
+  #define MyAppVersion "1.2.7"
 #endif
 #define MyAppPublisher "Gorgona One Cherubim"
 #define MyAppExe "runtime\pythonw.exe"
@@ -45,6 +45,8 @@ AppId={{7C4F2E19-9B3D-4A61-9C2E-1A2B3C4D5E6F}
 AppName={#MyAppName}
 #endif
 AppVersion={#MyAppVersion}
+SetupLogging=yes
+SetupMutex=GORGONA.CameraMonitor.Setup{#ShortcutSuffix}
 AppPublisher={#MyAppPublisher}
 AppVerName={#MyAppName} {#MyAppVersion}
 ; Per-user install: works without admin (the target machine's user is non-elevated).
@@ -144,11 +146,11 @@ Filename: "{app}\runtime\python.exe"; Parameters: """{app}\scripts\run_console.p
   WorkingDir: "{app}"; Tasks: autostart; Flags: runhidden waituntilterminated
 ; Offer to start monitoring immediately.
 Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\scripts\run_service.py"""; \
-  WorkingDir: "{app}"; Description: "Start monitoring now"; Flags: nowait postinstall skipifsilent
+  WorkingDir: "{app}"; Description: "Start monitoring now"; Flags: nowait postinstall skipifsilent; Check: CanLaunch
 #endif
 ; Open the independent window; the browser dashboard remains a recovery shortcut.
 Filename: "{app}\desktop\GORGONA Desktop.exe"; Description: "Open GORGONA"; \
-  Flags: postinstall skipifsilent shellexec nowait
+  Flags: postinstall skipifsilent shellexec nowait; Check: CanLaunch
 
 [UninstallDelete]
 Type: files; Name: "{app}\GORGONA Dashboard.url"
@@ -170,6 +172,53 @@ var
   RestartAttempted: Boolean;
   SavedInventory: array[0..LastManaged] of String;
   Moved: array[0..LastManaged] of Boolean;
+  UpdatePage: TOutputMarqueeProgressWizardPage;
+  ShowingUpdate: Boolean;
+  UpdateStage: String;
+  CheckedFiles: Integer;
+
+procedure InitializeWizard;
+begin
+  UpdatePage := CreateOutputMarqueeProgressPage('Updating GORGONA',
+    'Please keep Setup open. Checking program files can take several minutes.');
+end;
+
+procedure ReportStage(Stage: String);
+begin
+  Log('GORGONA update: ' + Stage);
+  UpdateStage := Stage;
+  CheckedFiles := 0;
+  if ShowingUpdate then begin
+    UpdatePage.SetText(Stage, '');
+    UpdatePage.Animate;
+  end;
+end;
+
+procedure ShowUpdate;
+begin
+  if WizardSilent then Exit;
+  UpdatePage.Show;
+  ShowingUpdate := True;
+end;
+
+procedure HideUpdate;
+begin
+  if not ShowingUpdate then Exit;
+  ShowingUpdate := False;
+  UpdatePage.Hide;
+end;
+
+procedure FileChecked;
+begin
+  // Animate pumps the wizard message queue while Pascal Script walks the tree.
+  // Never access the page during silent setup or after the wizard closes.
+  if not ShowingUpdate then Exit;
+  CheckedFiles := CheckedFiles + 1;
+  if (CheckedFiles = 1) or ((CheckedFiles mod 16) = 0) then begin
+    UpdatePage.SetText(UpdateStage, 'Files checked: ' + IntToStr(CheckedFiles));
+    UpdatePage.Animate;
+  end;
+end;
 
 function BackupPath: String;
 begin
@@ -212,6 +261,7 @@ begin
   end;
   if not DirExists(Item) then begin
     Entries.Add(GetSHA256OfFile(Item) + ' ' + Rel);
+    FileChecked;
     Exit;
   end;
   Entries.Add('directory ' + Rel);
@@ -291,6 +341,7 @@ begin
   if DirExists(BackupPath) then Exit;
   if not CreateDir(BackupPath) then Exit;
   BinaryBackupCreated := True;
+  ReportStage('Saving the previous version for recovery');
   for Index := 0 to LastManaged do begin
     Source := ExpandConstant('{app}\') + ManagedEntry(Index);
     Destination := BackupPath + '\' + ManagedEntry(Index);
@@ -311,6 +362,7 @@ begin
     end;
     Moved[Index] := Preserved[Index];
   end;
+  ReportStage('Verifying the recovery copy');
   BinaryBackupComplete := BackupIntact;
   Result := BinaryBackupComplete;
 end;
@@ -321,6 +373,7 @@ var
   Source, Destination: String;
 begin
   Result := False;
+  ReportStage('Checking files before restoring the previous version');
   if not MovedFilesIntact then Exit;
   Result := True;
   for Index := 0 to LastManaged do begin
@@ -404,8 +457,14 @@ begin
   end;
 #endif
   if QuiescedBySetup then begin
-    if not BinaryBackupComplete or not BackupIntact then
-      Result := 'Preservation failed. Cancel setup and recover the previous installation first.';
+    ShowUpdate;
+    try
+      ReportStage('Rechecking the recovery copy');
+      if not BinaryBackupComplete or not BackupIntact then
+        Result := 'Preservation failed. Cancel setup and recover the previous installation first.';
+    finally
+      HideUpdate;
+    end;
     Exit;
   end;
   if DirExists(BackupPath) or FileExists(BackupPath) then begin
@@ -418,22 +477,28 @@ begin
     Exit;
   end;
   if FileExists(ExpandConstant('{app}\runtime\python.exe')) then begin
-    if not RunLifecycle('prepare') then
-      Result := 'The existing GORGONA monitor could not stop safely. Installation was cancelled.'
-    else begin
-      QuiescedBySetup := True;
-      if not BackupBinaries then begin
-        Result := 'The existing program files could not be preserved. Installation was cancelled.';
-        if BinaryBackupCreated and not RestoreBinaries then begin
-          Log('Partial backup retained for recovery.');
-          Exit;
-        end;
-        RestartAttempted := True;
-        if RunLifecycle('finish') then begin
-          QuiescedBySetup := False;
-          RestartAttempted := False;
+    ShowUpdate;
+    try
+      ReportStage('Pausing monitoring safely');
+      if not RunLifecycle('prepare') then
+        Result := 'The existing GORGONA monitor could not stop safely. Installation was cancelled.'
+      else begin
+        QuiescedBySetup := True;
+        if not BackupBinaries then begin
+          Result := 'The existing program files could not be preserved. Installation was cancelled.';
+          if BinaryBackupCreated and not RestoreBinaries then begin
+            Log('Partial backup retained for recovery.');
+            Exit;
+          end;
+          RestartAttempted := True;
+          if RunLifecycle('finish') then begin
+            QuiescedBySetup := False;
+            RestartAttempted := False;
+          end;
         end;
       end;
+    finally
+      HideUpdate;
     end;
   end;
 end;
@@ -441,22 +506,54 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and QuiescedBySetup then begin
-    if not BackupIntact then
-      RaiseException('Preserved files changed during setup. Recovery required.');
-    RestartAttempted := True;
-    if not RunLifecycle('finish') then begin
-      // Pause before Inno starts its own rollback and removes the new runtime.
-      if RunLifecycle('pause') then RestartAttempted := False;
-      RaiseException('GORGONA could not restart its own monitor after installation.');
+    ShowUpdate;
+    try
+      ReportStage('Checking recovery files after installation');
+      if not BackupIntact then
+        RaiseException('Preserved files changed during setup. Recovery required.');
+      ReportStage('Restoring the monitoring state');
+      RestartAttempted := True;
+      if not RunLifecycle('finish') then begin
+        // Pause before Inno starts its own rollback and removes the new runtime.
+        if RunLifecycle('pause') then RestartAttempted := False;
+        RaiseException('GORGONA could not restart its own monitor after installation.');
+      end;
+      QuiescedBySetup := False;
+      if BinaryBackupCreated then begin
+        ReportStage('Cleaning up the verified recovery copy');
+        if DelTree(BackupPath, True, True, True) then
+          BinaryBackupCreated := False
+        else
+          Log('Update succeeded, but the previous binary backup could not be removed.');
+      end;
+    finally
+      HideUpdate;
     end;
-    QuiescedBySetup := False;
-    if BinaryBackupCreated then begin
-      // This literal directory is created only by this setup, under its {app}.
-      if DelTree(BackupPath, True, True, True) then
-        BinaryBackupCreated := False
-      else
-        Log('Update succeeded, but the previous binary backup could not be removed.');
-    end;
+  end;
+end;
+
+// Inno can still finish with code 0 after an ssPostInstall exception.
+// Never launch the new runtime when recovery is pending.
+function CanLaunch: Boolean;
+begin
+  Result := not QuiescedBySetup;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if QuiescedBySetup then begin
+    Log('GORGONA update failed. Recovery required; returning code 20.');
+    Result := 20;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and QuiescedBySetup then begin
+    WizardForm.FinishedHeadingLabel.Caption := 'GORGONA update failed';
+    WizardForm.FinishedLabel.Caption :=
+      'Close Setup to attempt recovery. Check the setup log before starting GORGONA.';
   end;
 end;
 

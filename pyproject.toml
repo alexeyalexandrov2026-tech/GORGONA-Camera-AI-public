@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gorgona"
-version = "1.2.6"
+version = "1.2.7"
 description = "GORGONA — 24/7 AI camera monitoring platform for Windows"
 requires-python = ">=3.12"
 readme = "README.md"
