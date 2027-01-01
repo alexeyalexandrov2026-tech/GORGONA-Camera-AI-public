@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -30,6 +30,7 @@ from ..config.schema import AlertsConfig, AppConfig, CameraConfig, SecurityConfi
 from ..config.vault import protect
 from ..config.writer import camera_env_keys, save_cameras, upsert_env
 from ..core.errors import ConfigError, GorgonaError
+from ..core.types import Frame
 from ..obs.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle only matters for type checkers
@@ -59,6 +60,7 @@ class ProbeResult:
     codec: str = ""
     width: int = 0
     height: int = 0
+    frame: Frame | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -519,6 +521,7 @@ def _probe_source(source: Any) -> ProbeResult:
                     codec=source.info.codec,
                     width=frame.width,
                     height=frame.height,
+                    frame=frame,
                 )
         return ProbeResult(False, "No decoded video arrived before the timeout")
     except (GorgonaError, OSError, ValueError):

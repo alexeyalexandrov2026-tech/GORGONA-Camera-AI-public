@@ -9,6 +9,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from io import StringIO
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Literal
@@ -27,6 +28,7 @@ _NETWORKS = tuple(
 _DISCOVERY = threading.Lock()
 _AUDIT = threading.Lock()
 _DEVICE = "http://www.onvif.org/ver10/device/wsdl"
+_NETWORK = "http://www.onvif.org/ver10/network/wsdl"
 
 
 @dataclass(frozen=True)
@@ -46,28 +48,60 @@ def _local(host: str) -> bool:
         return False
 
 
-def _xml(data: bytes) -> ET.Element:
+def _xml_text(data: bytes) -> str:
     text = data.decode("utf-8-sig")
     if "\x00" in text or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
         raise ValueError("Unsupported XML")
-    return ET.fromstring(text)
+    return text
+
+
+def _discovery_xml(data: bytes) -> tuple[ET.Element, set[ET.Element]]:
+    # Types contains QNames in text. Their namespace bindings can be local to Types.
+    bindings: dict[str, list[str]] = {}
+    prefixes: list[str] = []
+    supported: set[ET.Element] = set()
+    root: ET.Element | None = None
+    parser = ET.iterparse(StringIO(_xml_text(data)), events=("start-ns", "end-ns", "end"))
+    for event, node in parser:
+        if event == "start-ns":
+            prefix, uri = node
+            prefixes.append(prefix)
+            bindings.setdefault(prefix, []).append(uri)
+        elif event == "end-ns":
+            bindings[prefixes.pop()].pop()
+        else:
+            root = node  # The final end event closes the envelope.
+            if node.tag.split("}")[-1] != "Types":
+                continue
+            for token in (node.text or "").split():
+                prefix, _, name = token.rpartition(":")
+                stack = bindings.get(prefix)
+                namespace = stack[-1] if stack else ""
+                if (name == "Device" and namespace == _DEVICE) or (
+                    name == "NetworkVideoTransmitter" and namespace in ("", _NETWORK)
+                ):
+                    supported.add(node)
+                    break
+    if root is None:
+        raise ValueError("Missing discovery envelope")
+    return root, supported
 
 
 def _value(node: ET.Element, field: str) -> str:
     return (node.findtext(".//{*}" + field) or "").strip()
 
 
-def parse_match(data: bytes, sender: str, message_id: str) -> Device | None:
+def parse_match(data: bytes, sender: str, message_id: str, *other_ids: str) -> Device | None:
     if len(data) > 32768 or not _local(sender):
         return None
     try:
-        root = _xml(data)
-        if _value(root, "RelatesTo") != message_id:
+        root, supported = _discovery_xml(data)
+        if _value(root, "RelatesTo") not in (message_id, *other_ids):
             return None
         for match in root.iter():
             if match.tag.split("}")[-1] != "ProbeMatch":
                 continue
-            if "NetworkVideoTransmitter" not in _value(match, "Types"):
+            if match.find("{*}Types") not in supported:
                 continue
             scopes = {}
             for item in _value(match, "Scopes").split():
@@ -95,43 +129,56 @@ def parse_match(data: bytes, sender: str, message_id: str) -> Device | None:
     return None
 
 
-def discover() -> list[Device]:
-    """One link-local WS-Discovery request. Never follow an advertised address."""
-    if not _DISCOVERY.acquire(blocking=False):
-        raise ConfigError("Discovery is already running. Please wait.")
-    try:
-        ident = f"uuid:{uuid.uuid4()}"
-        packet = f"""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
+def _probe(ident: str, kind: str) -> bytes:
+    return f"""<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
           xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
           xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"
-          xmlns:dn="http://www.onvif.org/ver10/network/wsdl">
+          xmlns:dn="{_NETWORK}" xmlns:tds="{_DEVICE}">
           <s:Header><a:MessageID>{ident}</a:MessageID>
           <a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>
           <a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action>
-          </s:Header><s:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types>
+          </s:Header><s:Body><d:Probe><d:Types>{kind}</d:Types>
           </d:Probe></s:Body></s:Envelope>""".encode()
-        found: dict[str, Device] = {}
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
-            sock.sendto(packet, ("239.255.255.250", 3702))
-            deadline = time.monotonic() + 3
-            for _ in range(256):
-                left = deadline - time.monotonic()
-                if left <= 0 or len(found) >= 64:
-                    break
-                sock.settimeout(left)
-                try:
-                    data, peer = sock.recvfrom(65535)
-                except TimeoutError:
-                    break
-                device = parse_match(data, peer[0], ident)
-                if device:
-                    found.setdefault(device.host, device)
-        return list(found.values())
+
+
+def discover() -> list[Device]:
+    """Two typed link-local probes share one deadline. Never follow advertised addresses."""
+    if not _DISCOVERY.acquire(blocking=False):
+        raise ConfigError("Discovery is already running. Please wait.")
+    try:
+        return discover_on_interface("")
     except OSError:
         raise ConfigError("Discovery unavailable. Enter the camera address manually.") from None
     finally:
         _DISCOVERY.release()
+
+
+def discover_on_interface(address: str) -> list[Device]:
+    """The caller holds the discovery lock for the entire batch."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        if address:
+            sock.bind((address, 0))
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+        video_id, device_id = f"uuid:{uuid.uuid4()}", f"uuid:{uuid.uuid4()}"
+        found: dict[str, Device] = {}
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        group = ("239.255.255.250", 3702)
+        sock.sendto(_probe(video_id, "dn:NetworkVideoTransmitter"), group)
+        sock.sendto(_probe(device_id, "tds:Device"), group)
+        deadline = time.monotonic() + 3
+        for _ in range(256):
+            left = deadline - time.monotonic()
+            if left <= 0 or len(found) >= 64:
+                break
+            sock.settimeout(left)
+            try:
+                data, peer = sock.recvfrom(65535)
+            except TimeoutError:
+                break
+            device = parse_match(data, peer[0], video_id, device_id)
+            if device:
+                found.setdefault(device.host, device)
+        return list(found.values())
 
 
 def _request(
@@ -171,7 +218,7 @@ def _request(
                     buf.extend(chunk)
                     if len(buf) > 131072 or time.monotonic() > deadline:
                         raise ValueError()
-                root = _xml(bytes(buf))
+                root = ET.fromstring(_xml_text(bytes(buf)))
                 result = root.find(f".//{{*}}Body/{{{_DEVICE}}}{action}Response")
                 if result is None:
                     raise ValueError()

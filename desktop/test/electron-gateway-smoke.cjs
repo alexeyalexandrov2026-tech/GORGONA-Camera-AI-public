@@ -156,30 +156,61 @@ async function verify() {
   const setup = await evaluate(`(async () => {
     const real = dashboardRequest;
     const seen = [];
+    let searches = 0;
     dashboardRequest = async (path,method,data) => {
-      if(path==="/api/cameras/setup/find")return {devices:[{host:"192.168.1.30",name:"Lobby",port:8000}]};
+      if(path==="/api/cameras/setup/sources"){
+        if(++searches===1)return {devices:[],interfaces:1,unavailable:[]};
+        return {interfaces:1,unavailable:["Test provider"],devices:[
+          {kind:"onvif",via:"ONVIF",host:"192.168.1.30",name:"Lobby",port:8000},
+          {kind:"rtsp",via:"DNS-SD",host:"192.168.1.30",port:8554,path:"/live"},
+          {kind:"recorder",via:"DNS-SD",host:"192.168.1.31",name:"Recorder"},
+          {kind:"usb",via:"DirectShow",channel:2,name:"<img src=x>"}
+        ]};
+      }
       if(path==="/api/cameras/setup/identify")return {manufacturer:"Axis",model:"Fixture"};
-      if(path==="/api/cameras/test"){seen.push(data.kind);return {ok:true,width:640,height:480,codec:"h264"};}
+      if(path==="/api/cameras/test?preview=true"){seen.push(data.kind);return {ok:true,width:640,height:480,codec:"h264",ai:"checked",objects:0};}
       if(path==="/api/cameras"&&method==="POST"){seen.push("saved");return {id:data.id};}
       return real(path,method,data);
     };
     try{
-      editCamera();
+      await editCamera();
+      if($("find-help").hidden||!$("find-status").textContent.includes("Network devices: 0"))return false;
       await $("find-devices").onclick({target:$("find-devices")});
-      $("found-devices").firstElementChild.click();
+      if(!$("find-help").hidden||!$("find-status").textContent.includes("Test provider"))return false;
+      const cards=$("found-devices").children;
+      if(cards.length!==3||$("found-devices").querySelector("img"))return false;
+      cards[1].lastElementChild.click();
+      if(cameraSpec().kind!=="hd_vendor"||cameraSpec().host!=="192.168.1.31")return false;
+      $("camera-back").click();
+      cards[0].lastElementChild.click();
+      if(cameraSpec().url!=="rtsp://{host}:8554/live")return false;
+      $("cam-username").value="viewer";
+      if(cameraSpec().url!=="rtsp://{user}:{password}@{host}:8554/live")return false;
+      $("camera-back").click();
+      cards[0].querySelector("button").click();
+      if(cameraSpec().username||cameraSpec().url)return false;
       if($("cam-host").value!=="192.168.1.30"||$("cam-http_port").value!=="8000")return false;
       await $("identify-device").onclick({target:$("identify-device")});
       if($("camera-maker").value!=="axis")return false;
       $("make-login").click();
       if($("cam-password").value.length!==20)return false;
       await $("camera-test").onclick({target:$("camera-test")});
-      if(cameraStep!==2||!$("camera-review").textContent.includes("640"))return false;
+      if(cameraStep!==2||!$("camera-review").textContent.includes("640")||
+          !$("camera-review").textContent.includes("Objects: 0"))return false;
       $("camera-back").click();$("camera-back").click();
-      document.querySelector('[data-source="usb"]').click();
-      if(!document.getElementById("cam-host").disabled||cameraSpec().password)return false;
+      cards[2].querySelector("button").click();
+      if(!document.getElementById("cam-host").disabled||cameraSpec().password||cameraSpec().channel!==2)return false;
       await $("camera-test").onclick({target:$("camera-test")});
       await $("camera-form").onsubmit({preventDefault(){}});
-      return seen.join(",")==="onvif,usb,saved"&&!$("camera-dialog").open;
+      if(seen.join(",")!=="onvif,usb,saved"||$("camera-dialog").open)return false;
+      editCamera({id:"front",name:"Front",kind:"onvif",host:"192.168.1.10",channel:0,has_credentials:true});
+      await $("camera-relocate").onclick();
+      $("found-devices").querySelector("button").click();
+      const moved=cameraSpec();
+      const ok=moved.id==="front"&&moved.name==="Front"&&moved.host==="192.168.1.30"&&
+        !moved.password&&$("cam-password").required&&$("camera-save").hidden;
+      $("camera-dialog").close();
+      return ok;
     }finally{dashboardRequest=real;}
   })()`);
   assert.equal(setup,true);

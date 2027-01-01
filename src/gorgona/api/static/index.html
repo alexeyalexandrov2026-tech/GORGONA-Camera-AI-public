@@ -239,12 +239,20 @@
 <ol class="camera-steps" aria-label="Camera setup"><li>1 · Source</li><li>2 · Connection</li><li>3 · Review</li></ol>
 <section id="camera-pick">
 <h3>How is the camera connected?</h3>
-<p class="field-help">For a network camera, connect this computer to the same network. Search uses a single local ONVIF request. No passwords are sent.</p>
-<button id="find-devices" class="primary" type="button">Find cameras on this network</button>
+<p class="field-help">Local video inputs and devices advertising camera services appear here. Wireless kits may show only the recorder. Search sends no passwords and does not start playback.</p>
+<button id="find-devices" class="primary" type="button">Search again</button>
 <div role="status" class="notice" id="find-status"></div><div id="found-devices"></div>
+<div id="find-help" hidden>
+<h3>No network camera listed?</h3>
+<ol>
+<li>Check for live video on the recorder or in its app. If a channel is offline, reconnect that camera to the recorder first.</li>
+<li>Open Network on the recorder. Check that it has an IP address and that this computer can reach it. Guest Wi-Fi may isolate devices.</li>
+<li>If ONVIF discovery is available, enable it and try again. Otherwise use the recorder’s local stream address below, if supported.</li>
+</ol>
+</div>
 <h3>Choose manually</h3>
 <div class="camera-choices">
-<button type="button" data-source="onvif">Network camera<small>ONVIF · automatic stream path</small></button>
+<button type="button" data-source="onvif">Camera or recorder<small>ONVIF · automatic stream path</small></button>
 <button type="button" data-source="rtsp">Stream address<small>RTSP · camera or recorder</small></button>
 <button type="button" data-source="hd_vendor">Anko / HD recorder<small>Find connected channels</small></button>
 <button type="button" data-source="usb">Local device<small>USB · webcam · HDMI capture</small></button>
@@ -256,6 +264,7 @@
 </section>
 <form id="camera-form" hidden>
 <div id="connection-fields">
+<button id="camera-relocate" type="button" hidden>Find this camera again</button>
 <div class="form-grid">
 <label>Name<input id="cam-name" required maxlength="100"/></label><label>Identifier<input id="cam-id" required pattern="[a-z0-9][a-z0-9_-]{0,63}"/></label>
 <label>Type<select id="cam-kind"><option value="hd_vendor">NVR Anko / HD (6001/6002)</option><option value="onvif">ONVIF Media / RTSP</option><option value="rtsp">RTSP</option><option value="usb">USB / capture device</option><option value="rtmp">RTMP / RTMPS</option><option value="srt">SRT caller</option><option value="mjpeg">MJPEG</option><option value="snapshot">HTTP snapshots</option></select></label><label>IP address / device name<input id="cam-host" required placeholder="192.168.1.100" autocomplete="off"/></label>
@@ -281,6 +290,7 @@
 <label><input type="checkbox" id="show-login"/> Show password temporarily</label>
 </details>
 </div>
+<img id="camera-preview" alt="Test frame from the selected camera" hidden/>
 <div id="camera-review" class="notice" hidden></div>
 <div id="form-message" class="notice" role="status"></div>
 <div class="dialog-actions">

@@ -18,6 +18,7 @@ the event loop that is also serving MJPEG and SSE.
 
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -25,9 +26,10 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
-from ..camera import onboarding
+from ..camera import discovery, onboarding
 from ..config.schema import Role, ZoneConfig
 from ..core.errors import ConfigError, GorgonaError
+from ..core.types import Frame
 from ..obs.logging import get_logger
 from ..service.control import CameraController, CameraNotFoundError, DuplicateCameraError
 from .auth import DashboardAuth, local_request
@@ -117,6 +119,31 @@ class Rotation(BaseModel):
     confirm: Literal[True]
 
 
+def _preview(frame: Frame, state: ApiState) -> dict[str, Any]:
+    """One transient thumbnail and inference. No storage, alert dispatch or cloud upload."""
+    import cv2
+
+    data: dict[str, Any] = {"ai": "unavailable", "preview": None}
+    try:
+        scale = 640 / max(frame.width, frame.height)
+        size = max(1, round(frame.width * scale)), max(1, round(frame.height * scale))
+        image = (cv2.resize(frame.image, size, interpolation=cv2.INTER_AREA)
+                 if scale < 1 else frame.image)
+        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 78])
+        if ok and jpeg.size <= 512 * 1024:
+            data["preview"] = base64.b64encode(jpeg.tobytes()).decode("ascii")
+    except cv2.error:
+        pass
+    if state.detector is not None:
+        try:
+            detections = state.detector.detect(frame.image)
+            data.update(ai="checked", objects=len(detections))
+        except Exception:
+            # Driver and inference-library errors may contain local configuration.
+            data["ai"] = "failed"
+    return data
+
+
 def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
     router = APIRouter(prefix="/api/cameras", tags=["cameras"])
 
@@ -140,6 +167,14 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
         require_local_owner(request)
         try:
             return {"devices": [asdict(d) for d in onboarding.discover()]}
+        except ConfigError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post("/setup/sources")
+    def list_sources(request: Request) -> discovery.Results:
+        require_local_owner(request)
+        try:
+            return discovery.find_sources()
         except ConfigError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -220,10 +255,11 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
 
     # -- device probes (no persistence) ---------------------------------------------------
     @router.post("/test")
-    def test(spec: CameraSpec, request: Request) -> dict[str, Any]:
+    def test(spec: CameraSpec, request: Request, response: Response,
+             preview: bool = False) -> dict[str, Any]:
         require_write(request)
         result = controller().test(spec.payload(), spec.username, spec.password)
-        return {
+        data: dict[str, Any] = {
             "ok": result.ok,
             "detail": result.detail,
             "board_name": result.board_name,
@@ -231,6 +267,11 @@ def build_router(state: ApiState, auth: DashboardAuth) -> APIRouter:
             "width": result.width,
             "height": result.height,
         }
+        if (preview and local_request(request) and auth.is_owner(request)
+                and result.ok and result.frame is not None):
+            response.headers["Cache-Control"] = "no-store"
+            data.update(_preview(result.frame, state))
+        return data
 
     @router.post("/discover")
     def discover(req: DiscoverRequest, request: Request) -> dict[str, Any]:

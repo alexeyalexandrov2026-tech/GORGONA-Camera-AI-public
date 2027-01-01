@@ -59,19 +59,54 @@ def test_audit_has_only_permitted_fields(tmp_path: Path) -> None:
     assert entry["version"] == 1 and entry["camera_id"] == "lobby"
 
 
-def test_discovery_is_single_multicast_and_deduplicates(monkeypatch):
+def device_reply(host: str, request_id: str = "uuid:two") -> bytes:
+    return reply(f"https://{host}/onvif/device_service", request_id).replace(
+        b"<Types>dn:NetworkVideoTransmitter",
+        b'<Types xmlns:rec="http://www.onvif.org/ver10/device/wsdl">rec:Device',
+    )
+
+
+def test_device_type_uses_its_namespace_and_request() -> None:
+    host = "192.168.2.9"
+    packet = device_reply(host)
+    device = setup.parse_match(packet, host, "uuid:two")
+    assert device and device.secure and device.port == 443
+    assert not setup.parse_match(packet, host, "uuid:one")
+    assert not setup.parse_match(packet, "192.168.2.8", "uuid:two")
+    assert not setup.parse_match(packet.replace(b"onvif.org", b"other.org"), host, "uuid:two")
+    assert not setup.parse_match(packet.replace(b"rec:Device", b"rec:DeviceX"), host, "uuid:two")
+
+
+def test_discovery_queries_both_onvif_types_and_deduplicates(monkeypatch):
     from unittest.mock import MagicMock
 
     host = "192.168.2.9"
     sock = MagicMock()
     sock.__enter__.return_value = sock
     frame = (reply("http://" + host + "/onvif/device_service"), (host, 3702))
-    sock.recvfrom.side_effect = [frame, frame, TimeoutError()]
+    recorder = "192.168.2.10"
+    sock.recvfrom.side_effect = [
+        frame, (device_reply(host), (host, 3702)),
+        (device_reply(recorder), (recorder, 3702)), TimeoutError(),
+    ]
     monkeypatch.setattr(setup.socket, "socket", lambda *a: sock)
-    monkeypatch.setattr(setup.uuid, "uuid4", lambda: "one")
-    assert [d.host for d in setup.discover()] == [host]
-    sock.sendto.assert_called_once()
-    assert sock.sendto.call_args.args[1] == ("239.255.255.250", 3702)
+    monkeypatch.setattr(setup.uuid, "uuid4", iter(["one", "two"]).__next__)
+    assert [d.host for d in setup.discover()] == [host, recorder]
+    assert sock.sendto.call_count == 2
+    for call, kind, ident in zip(
+        sock.sendto.call_args_list,
+        (b"dn:NetworkVideoTransmitter", b"tds:Device"),
+        (b"uuid:one", b"uuid:two"),
+        strict=True,
+    ):
+        packet, destination = call.args
+        assert destination == ("239.255.255.250", 3702)
+        assert kind in packet and ident in packet
+        assert b"Password" not in packet
+    assert b'xmlns:tds="http://www.onvif.org/ver10/device/wsdl"' in packet
+    sock.setsockopt.assert_called_once_with(
+        setup.socket.IPPROTO_IP, setup.socket.IP_MULTICAST_TTL, 1
+    )
 
 
 def test_admin_role_preserved_and_unrelated_account_refused(monkeypatch):

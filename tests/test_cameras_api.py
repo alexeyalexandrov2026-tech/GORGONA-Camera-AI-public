@@ -175,6 +175,46 @@ async def test_a_video_test_reports_what_the_device_sent(api: Any) -> None:
                         "codec": "h264", "width": 640, "height": 360}
 
 
+async def test_preview_only_local_owner_and_explicit_request(
+    api_state: ApiState, api: Any, control: Controller, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    from unittest.mock import Mock
+
+    import cv2
+    import numpy as np
+
+    from gorgona.api import cameras
+    from gorgona.core.types import Frame
+    from gorgona.service.control import ProbeResult
+
+    frame = Frame("probe", 1, np.zeros((480, 960, 3), np.uint8), 0, 0)
+    monkeypatch.setattr(control, "test", lambda *args: ProbeResult(True, "ok", frame=frame))
+    detector = Mock()
+    detector.detect.return_value = []
+    api_state.detector = detector
+
+    async def test_frame(preview: bool) -> Any:
+        return await _request(api, "/api/cameras/test", method="POST", headers=OWNER,
+                              params={"preview": preview}, payload={"kind": "usb"})
+
+    monkeypatch.setattr(cameras, "local_request", lambda request: False)
+    assert "preview" not in (await test_frame(True)).json()
+    monkeypatch.setattr(cameras, "local_request", lambda request: True)
+    monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: False)
+    assert "preview" not in (await test_frame(True)).json()
+    monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
+    assert "preview" not in (await test_frame(False)).json()
+    detector.detect.assert_not_called()
+    data = (await test_frame(True)).json()
+    image = cv2.imdecode(np.frombuffer(base64.b64decode(data["preview"]), np.uint8), 1)
+    assert image.shape[:2] == (320, 640)
+    assert data["ai"] == "checked" and data["objects"] == 0
+    detector.detect.side_effect = RuntimeError("private")
+    data = (await test_frame(True)).json()
+    assert data["ai"] == "failed" and "private" not in str(data)
+
+
 async def test_discovery_marks_channels_already_in_use(api_state: ApiState, api: Any,
                                                        control: Controller) -> None:
     api_state.config.cameras.append(
@@ -225,19 +265,26 @@ def test_an_origin_is_reduced_to_scheme_and_host() -> None:
     assert _origin_of("null") == "null"
 
 
-async def test_camera_setup_requires_local_owner(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("action", ["find", "sources"])
+async def test_camera_setup_requires_local_owner(
+    api: Any, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
     from gorgona.api import cameras
-    from gorgona.camera import onboarding
+    from gorgona.camera import discovery, onboarding
 
-    path = "/api/cameras/setup/find"
+    path = "/api/cameras/setup/" + action
     monkeypatch.setattr(onboarding, "discover", lambda: [])
+    monkeypatch.setattr(discovery, "find_sources", lambda: discovery.Results([], [], 1))
     response = await _request(api, path, method="POST", headers=OWNER, payload={})
     assert response.status_code == 403
     monkeypatch.setattr(cameras, "local_request", lambda request: True)
     assert (await _request(api, path, method="POST", headers=OWNER, payload={})).status_code == 403
     monkeypatch.setattr(cameras.DashboardAuth, "is_owner", lambda auth, request: True)
     allowed = await _request(api, path, method="POST", headers=OWNER, payload={})
-    assert allowed.status_code == 200 and allowed.json() == {"devices": []}
+    expected = {"devices": []} if action == "find" else {
+        "devices": [], "interfaces": 1, "unavailable": []
+    }
+    assert allowed.status_code == 200 and allowed.json() == expected
     missing = await _request(api, "/api/cameras/entrance/password", method="POST",
                              headers=OWNER, payload={"authorization": "not-in-response"})
     assert missing.status_code == 422
